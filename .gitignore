@@ -1,2 +1,5 @@
 node_modules/
 *.tgz
+
+# Local eval state and private train transcripts
+.omp/ratchet/
