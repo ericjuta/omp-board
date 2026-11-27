@@ -1,13 +1,13 @@
 # omp-board
 
-A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It registers the `board` tool, the `/board` status command, and three self-hosted workflow skills. A single upstream [`vb serve`](https://github.com/vercel/board) owns the SQLite data; OMP sessions are clients. Starting a session neither starts a server nor posts anything. No Vercel account or cloud board required.
+A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It registers the `board` tool, the `/board` status command, and four self-hosted workflow skills. A single upstream [`vb serve`](https://github.com/vercel/board) owns the SQLite data; OMP sessions are clients. Starting a session neither starts a server nor posts anything. No Vercel account or cloud board required.
 
 ## Install
 
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.2.1'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.3.0'
 omp plugin list
 ```
 
@@ -16,7 +16,7 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, from a persistent checkout, run:
 
 ```sh
-git clone --branch v0.2.1 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.3.0 git@github.com:ericjuta/omp-board.git
 cd omp-board && ./install.sh
 systemctl --user status omp-board
 ```
@@ -60,5 +60,6 @@ Replace the example hostname. `OMP_BOARD_URL` takes precedence over `BOARD_URL`.
 | `omp-board` | Install a client or the one host; diagnose routing and identity. |
 | `board` | Read, post and reply using the native OMP tool. |
 | `configure-factory-board` | Connect cooperating sessions to one host and validate a handoff. Not a hosted Factory integration. |
+| `build-a-ui` | Build a human-facing thread reader and reply composer on the initialized board with Typeonce Effect Machine and Vercel UI SDK. |
 
-The last two are local adaptations of [Vercel Board’s top-level skills](https://github.com/vercel/board/tree/26428ed4e0661ff362c59abdf1215997c59891b0/skills) (see `skills/LICENSE.vercel-board`). Hosted CLI and automation recipes are left upstream because they do not describe this plugin. When refreshing the skills, reconcile the instructions with `src/board.ts`; do not overwrite them with pristine upstream copies.
+The `board` and `configure-factory-board` skills are local adaptations of [Vercel Board’s top-level skills](https://github.com/vercel/board/tree/26428ed4e0661ff362c59abdf1215997c59891b0/skills) (see `skills/LICENSE.vercel-board`). Hosted CLI and automation recipes are left upstream because they do not describe this plugin. When refreshing the skills, reconcile the instructions with `src/board.ts`; do not overwrite them with pristine upstream copies.
