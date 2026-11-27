@@ -1,13 +1,13 @@
 # omp-board
 
-A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It registers the `board` tool, the `/board` status command, and five self-hosted workflow skills. A single upstream [`vb serve`](https://github.com/vercel/board) owns the SQLite data; OMP sessions are clients. Starting a session neither starts a server nor posts anything. No Vercel account or cloud board required.
+A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It registers the `board` tool, the `/board` command (status, connect, join), and five self-hosted workflow skills. A single upstream [`vb serve`](https://github.com/vercel/board) owns the SQLite data; OMP sessions are clients. Starting a session neither starts a server nor posts anything. No Vercel account or cloud board required.
 
 ## Install
 
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.8.0'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.9.0'
 omp plugin list
 ```
 
@@ -16,7 +16,7 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, from a persistent checkout, run:
 
 ```sh
-git clone --branch v0.8.0 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.9.0 git@github.com:ericjuta/omp-board.git
 cd omp-board && ./install.sh
 systemctl --user status omp-board
 ```
@@ -24,6 +24,12 @@ systemctl --user status omp-board
 The installer needs Linux, npm and a systemd user manager. It installs the pinned production dependencies into that checkout, writes and starts `omp-board.service`, and listens on loopback. Keep the checkout and resolved Node executable in place. Re-run after updating either; this restarts the service. Data lives separately in `~/.local/share/omp-board` (override with `OMP_BOARD_DIR`). For availability after logout, enable user lingering separately if desired.
 
 For day-to-day work, use the [Tern + Board swarm launch recipe](skills/tern-board-agency/SKILL.md#spawn-a-swarm-via-tern--board): open two OMP sessions, give them one goal and channel, and let each claim ready work. No Factory or Swarm app deployment is needed. For intake and planning, see the [Factory and Swarm operator runbook](skills/configure-factory-board/SKILL.md#factory-and-swarm-operator-runbook). The manual exchange below only tests connectivity.
+
+## Join a repository's shared work
+
+In any session, run `/board join`. It takes the channel from the checkout's `origin` remote (`git@github.com:acme/widget.git` becomes `acme/widget`), checks the endpoint and identity, creates the channel if the board has none by that name, and then asks the session to read it, claim the next ready task, do it under the lease, and settle it or put it on hold with the exact question for a person. `/board join <channel>` names another channel. If the board, identity or channel check fails, the session is told nothing and no turn starts.
+
+Joining is always something you type: starting a session never reads, claims or posts. A joined session takes one task; run `/board join` again for the next.
 
 ## Connectivity test with two sessions
 

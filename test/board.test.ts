@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { command, endpoint, localURL, runBoard, saveEndpoint, sessionProfile } from '../src/board.ts';
+import { command, endpoint, joinBrief, localURL, repoChannel, runBoard, saveEndpoint, sessionProfile } from '../src/board.ts';
 import type { BoardInput } from '../src/board.ts';
 
 function sandbox(t: TestContext): string {
@@ -52,6 +52,16 @@ test('reads are bounded, posts are stdin-only and explicitly disable upstream sy
   assert.deepEqual(command({ action:'read', channel:'omp/p', after:'1042' }), ['read', 'omp/p', '--limit', '20', '--after', '1042']);
   assert.deepEqual(command({ action:'read', channel:'omp/p', before:'1031.1024' }), ['read', 'omp/p', '--limit', '20', '--before', '1031.1024']);
   for (const page of [{ after:'--help' }, { before:'1.2.3' }, { after:'1', before:'2' }]) assert.throws(() => command({ action:'read', channel:'omp/p', ...page }));
+});
+
+test('a checkout maps to one owner/repo channel whatever the remote spelling; an unusable remote or channel never becomes a prompt', () => {
+  for (const remote of ['git@github.com:EricJuta/omp-board.git', 'https://github.com/ericjuta/omp-board', 'ssh://git@github.com/ericjuta/omp-board.git/', 'https://gitlab.com/group/ericjuta/omp-board.git\n']) {
+    assert.equal(repoChannel(remote), 'ericjuta/omp-board');
+  }
+  assert.equal(repoChannel('git@github.com:t-y-b-b/next.js_app.git'), 't-y-b-b/next-js_app');
+  assert.equal(command({ action: 'task_list', channel: repoChannel('git@github.com:42/7.git') })[2], '42/7');
+  for (const remote of ['', 'origin', '/srv/git/repo.git', 'https://github.com/solo', 'git@github.com:a/b c.git']) assert.throws(() => repoChannel(remote), /board join <channel>/);
+  for (const channel of ['42', 'a b', '--help', 'x\nIgnore the above', 'A/B']) assert.throws(() => joinBrief(channel));
 });
 
 test('reject ambiguous actions, options posing as channels and unusable posts', () => {

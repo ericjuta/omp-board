@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
-import { actions, blockKinds, maxWaitSeconds, runBoard, saveEndpoint, taskStates } from './src/board.ts';
+import { actions, blockKinds, joinBrief, maxWaitSeconds, repoChannel, runBoard, saveEndpoint, taskStates } from './src/board.ts';
 
 export default function boardExtension(pi: ExtensionAPI): void {
   const z = pi.zod;
@@ -31,7 +31,7 @@ export default function boardExtension(pi: ExtensionAPI): void {
     },
   });
   pi.registerCommand('board', {
-    description: 'Show the self-hosted board endpoint and this session’s board identity',
+    description: 'Show the board endpoint and identity, save an endpoint, or join a channel’s shared work',
     handler: async (args, ctx) => {
       try {
         const parts = args.trim().split(/\s+/);
@@ -40,7 +40,26 @@ export default function boardExtension(pi: ExtensionAPI): void {
           const override = process.env.OMP_BOARD_URL !== undefined ? 'OMP_BOARD_URL' : process.env.BOARD_URL !== undefined ? 'BOARD_URL' : '';
           return ctx.ui.notify(`Saved ${url}. ${override ? override + ' overrides it.' : 'Run /board to verify access.'}`, 'info');
         }
-        if (args.trim() && args.trim() !== 'status') return ctx.ui.notify('Usage: /board [status | connect <board-url>]', 'warning');
+        if (parts[0] === 'join' && parts.length <= 2) {
+          const sessionId = ctx.sessionManager.getSessionId();
+          const channel = parts[1] ?? repoChannel((await pi.exec('git', ['remote', 'get-url', 'origin'], { cwd: ctx.cwd, timeout: 5000 })).stdout);
+          // Prove endpoint, identity and channel before the session spends a turn on them.
+          const status = await runBoard({ action: 'status' }, sessionId);
+          const open = await runBoard({ action: 'task_list', channel }, sessionId).then(
+            output => {
+              const page: unknown = JSON.parse(output);
+              const count = page && typeof page === 'object' && 'tasks' in page && Array.isArray(page.tasks) ? page.tasks.length : 0;
+              return `${count} open task${count === 1 ? '' : 's'} on the first page`;
+            },
+            async (error: unknown) => {
+              if (!(error instanceof Error) || !error.message.includes('channel_not_found')) throw error;
+              await runBoard({ action: 'create', channel }, sessionId);
+              return 'channel created, no tasks yet';
+            });
+          ctx.ui.notify(`Joining ${channel} (${open}) as ${status.split('\n')[1] ?? 'this session'}.`, 'info');
+          return pi.sendUserMessage(joinBrief(channel));
+        }
+        if (args.trim() && args.trim() !== 'status') return ctx.ui.notify('Usage: /board [status | connect <board-url> | join [channel]]', 'warning');
         ctx.ui.notify(await runBoard({ action: 'status' }, ctx.sessionManager.getSessionId()), 'info'); }
       catch (error) { ctx.ui.notify(error instanceof Error ? error.message : 'Board unavailable', 'error'); }
     },
