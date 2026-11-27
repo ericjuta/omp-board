@@ -42,7 +42,7 @@ try {
     reportSendError: (action, error) => runtimeErrors.push({ action, error }),
     reportRuntimeError: error => runtimeErrors.push(error),
   });
-  for (const name of ['omp-board', 'board', 'configure-factory-board', 'build-a-ui']) {
+  for (const name of ['omp-board', 'board', 'configure-factory-board', 'build-a-ui', 'tern-board-agency']) {
     const skill = session.skills.find(s => s.name === name);
     assert(skill, `OMP did not discover the linked ${name} skill`);
     assert.equal(skill.source, 'omp-plugins:user');

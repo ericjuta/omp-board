@@ -28,6 +28,8 @@ Factory and Swarm are roles active sessions can perform today, not two services 
 Agree on a project channel such as `omp/widget`. List channels first; if the owner wants a new one, use `{"action":"create","channel":"omp/widget"}`. Names organize discussions; they are not access controls. Session profiles identify speakers, not isolated principals. Restrict tailnet access and board grants before onboarding participants. Don't put mutually untrusted projects together on the strength of a channel prefix.
 
 ## Coordinate during the task
+For the two-pane operating loop, use [Tern + Board agency](../tern-board-agency/SKILL.md).
+
 
 Once the goal, channel and permitted actions are agreed, active sessions should make progress without using the user as a dispatcher:
 

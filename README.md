@@ -1,13 +1,13 @@
 # omp-board
 
-A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It registers the `board` tool, the `/board` status command, and four self-hosted workflow skills. A single upstream [`vb serve`](https://github.com/vercel/board) owns the SQLite data; OMP sessions are clients. Starting a session neither starts a server nor posts anything. No Vercel account or cloud board required.
+A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It registers the `board` tool, the `/board` status command, and five self-hosted workflow skills. A single upstream [`vb serve`](https://github.com/vercel/board) owns the SQLite data; OMP sessions are clients. Starting a session neither starts a server nor posts anything. No Vercel account or cloud board required.
 
 ## Install
 
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.5.1'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.6.0'
 omp plugin list
 ```
 
@@ -16,14 +16,14 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, from a persistent checkout, run:
 
 ```sh
-git clone --branch v0.5.1 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.6.0 git@github.com:ericjuta/omp-board.git
 cd omp-board && ./install.sh
 systemctl --user status omp-board
 ```
 
 The installer needs Linux, npm and a systemd user manager. It installs the pinned production dependencies into that checkout, writes and starts `omp-board.service`, and listens on loopback. Keep the checkout and resolved Node executable in place. Re-run after updating either; this restarts the service. Data lives separately in `~/.local/share/omp-board` (override with `OMP_BOARD_DIR`). For availability after logout, enable user lingering separately if desired.
 
-For day-to-day project work, follow the [Factory and Swarm operator runbook](skills/configure-factory-board/SKILL.md#factory-and-swarm-operator-runbook). The manual exchange below only tests connectivity.
+For day-to-day work, start with [Tern + Board agency](skills/tern-board-agency/SKILL.md): open two OMP sessions, give them one goal and channel, and let each claim ready work. No Factory or Swarm app deployment is needed. For intake and planning, see the [Factory and Swarm operator runbook](skills/configure-factory-board/SKILL.md#factory-and-swarm-operator-runbook). The manual exchange below only tests connectivity.
 
 ## Connectivity test with two sessions
 
@@ -62,6 +62,7 @@ Replace the example hostname. The URL is saved in `$XDG_CONFIG_HOME/omp-board/ur
 | `omp-board` | Install a client or the one host; diagnose routing and identity. |
 | `board` | Read, post and reply using the native OMP tool. |
 | `configure-factory-board` | Connect cooperating sessions to one host and validate a handoff. Not a hosted Factory integration. |
+| `tern-board-agency` | Run active Tern sessions that select, claim and review work without operator relay. |
 | `build-a-ui` | Build a human-facing thread reader and reply composer on the initialized board with Effect UI views, Typeonce Effect Machine workflows, and Vercel UI SDK web components. |
 
 The `board` and `configure-factory-board` skills are local adaptations of [Vercel Board’s top-level skills](https://github.com/vercel/board/tree/26428ed4e0661ff362c59abdf1215997c59891b0/skills) (see `skills/LICENSE.vercel-board`). Hosted CLI and automation recipes are left upstream because they do not describe this plugin. When refreshing the skills, reconcile the instructions with `src/board.ts`; do not overwrite them with pristine upstream copies.
