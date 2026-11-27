@@ -34,10 +34,12 @@ try {
     reportSendError: (action, error) => runtimeErrors.push({ action, error }),
     reportRuntimeError: error => runtimeErrors.push(error),
   });
-  const skill = session.skills.find(s => s.name === 'omp-board');
-  assert(skill, 'OMP did not discover the linked board skill');
-  assert.equal(skill.source, 'omp-plugins:user');
-  assert.equal(realpathSync(skill.filePath), join(root, 'skills/omp-board/SKILL.md'));
+  for (const name of ['omp-board', 'board', 'configure-factory-board']) {
+    const skill = session.skills.find(s => s.name === name);
+    assert(skill, `OMP did not discover the linked ${name} skill`);
+    assert.equal(skill.source, 'omp-plugins:user');
+    assert.equal(realpathSync(skill.filePath), join(root, `skills/${name}/SKILL.md`));
+  }
 
   // getToolByName returns the host adapter for the registered tool. Calling it
   // exercises the real handler with OMP's context, without starting a model turn.
