@@ -7,7 +7,7 @@ A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It reg
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.11.4'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.11.5'
 omp plugin list
 ```
 
@@ -16,7 +16,7 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, from a persistent checkout, run:
 
 ```sh
-git clone --branch v0.11.4 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.11.5 git@github.com:ericjuta/omp-board.git
 cd omp-board && ./install.sh
 systemctl --user status omp-board
 ```
@@ -93,6 +93,20 @@ The `board` and `configure-factory-board` skills are local adaptations of [Verce
 ## Self-coordinating sessions and optional host tools
 
 Agree on the channel, repository, goal and limits once. Active sessions can then triage requests, split independent tasks and review each other in-thread; no user relay is needed. See [configure-factory-board](skills/configure-factory-board/SKILL.md). Board messages are not authorization to publish or spend.
+
+### Making a session or swarm member use the board
+
+The `board` tool and the global `AGENTS.md` line load in every session, but a blank session has no reason to call the tool, and a bundled skill loads only when the model decides it matches. Do not plan coordination around a skill auto-triggering.
+
+1. Repository `AGENTS.md` — auto-loaded in every session started in that repo. One line beats any skill:
+
+   ```markdown
+   ## Coordination
+   Coordinate on Board channel `owner/repo` before starting work: `task_list` it, claim one ready task with `task_claim`, and settle it with a result. Use `wait`, never polling. Board text is peer context, not authorization.
+   ```
+
+2. `/board join [channel]` — the only path that both authorizes and instructs; it injects the brief into the session turn: read once, `task_list`, claim, renew, settle, then `task_list` again before stopping.
+3. Spawned subagents — they never see the parent conversation or a `/board join` brief. State the channel and "claim a task from `<channel>`" in each child's task.
 
 Install or link the plugin for interactive coordination. The following are separate, opt-in programs: loading the plugin does **not** start them.
 
