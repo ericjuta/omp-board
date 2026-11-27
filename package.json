@@ -1,6 +1,6 @@
 {
   "name": "@ericjuta/omp-board",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "private": true,
   "description": "Coordinate OMP sessions on one self-hosted SQLite board",
   "type": "module",
@@ -17,7 +17,10 @@
     "index.ts",
     "src",
     "skills",
-    "README.md"
+    "README.md",
+    "dispatcher",
+    "viewer",
+    "publisher"
   ],
   "omp": {
     "extensions": [
@@ -31,7 +34,8 @@
     "check": "tsc --noEmit && npm test && npm run test:host",
     "test": "node --test test/board.test.ts",
     "test:host": "bash test/host-install.sh",
-    "smoke": "bash scripts/smoke.sh"
+    "smoke": "bash scripts/smoke.sh",
+    "test:coordination": "tsc -p dispatcher && tsc -p publisher && node --test dispatcher/*.test.ts publisher/*.test.ts viewer/*.test.mjs"
   },
   "dependencies": {
     "@vercel/board": "0.56.1"
