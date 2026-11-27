@@ -3,12 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Board live viewer</title>
+  <!-- An empty marker tells the pinned UI SDK to use constructed sheets, not inline style tags. -->
+  <meta property="csp-nonce">
+  <title>Board · Read-only viewer</title>
   <link rel="stylesheet" href="/live/style.css">
   <script type="module" src="/live/app.js"></script>
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app" data-channels=""></div>
   <noscript>This viewer needs JavaScript to read Board activity.</noscript>
 </body>
 </html>

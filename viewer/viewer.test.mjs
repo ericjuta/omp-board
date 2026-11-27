@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { get as httpGet } from 'node:http';
-import { mkdtemp, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -14,6 +15,25 @@ import { parseServeConfig } from './serve-socket.mjs';
 
 const host = '127.0.0.1';
 const exec = promisify(execFile);
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+async function noPrivateJson(response) {
+  assert.match(response.headers.get('content-type'), /^application\/json/);
+  const raw = await response.text();
+  assert.doesNotMatch(raw, /private-claim-holder|"(?:token|attachments|claim|holder|owner|actor|principal|by|handle)"\s*:/);
+  return JSON.parse(raw);
+}
+async function generic404(response) {
+  assert.equal(response.status, 404);
+  assert.match(response.headers.get('content-type'), /^text\/html/);
+  assert.equal(response.headers.get('content-security-policy'), csp);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+  const html = await response.text();
+  assert.match(html, /href="\/live">Back to Board<\/a>/);
+  assert.doesNotMatch(html, /(?:omp\/other|omp\/second|sensitive-invalid-value|second channel handoff|<script)/);
+}
+
 async function start(t, reader, options) {
   const server = viewerServer(reader, options).listen(0, host);
   t.after(() => { server.close(); server.closeAllConnections(); });
@@ -140,7 +160,7 @@ test('Tailscale Serve configuration requires the exact HTTPS authority, valid po
   assert.throws(() => parseServeConfig({ ...env, VIEWER_LOGIN: '' }), /VIEWER_LOGIN/);
 });
 
-test('pinned disposable Board: task and handoffs appear, other channels and secrets do not', { timeout: 20_000 }, async t => {
+test('pinned disposable Board: task and handoffs appear, other channels and secrets do not', { timeout: 30_000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'omp-viewer-test-'));
   const configHome = join(dir, 'config');
   const vb = fileURLToPath(new URL('../node_modules/@vercel/board/dist/cli.mjs', import.meta.url));
@@ -165,21 +185,53 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   await command('channels', 'create', 'omp/other');
   await command('post', 'omp/other', 'other channel content', '--no-sync');
   await command('channels', 'create', 'omp/second');
-  await command('post', 'omp/second', 'second channel handoff', '--no-sync');
+  const foreign = await command('post', 'omp/second', 'second channel handoff', '--no-sync');
+  const foreignReply = await command('post', foreign, 'second channel reply', '--no-sync');
   const base = await start(t, boardReader({ channel: `${channel}, omp/second`, boardPort: new URL(endpoint).port, configHome }), { refreshMs: 0 });
   // The operator's list is the switcher: a listed channel is readable by name, an unlisted one is neither read nor named.
-  const second = await (await fetch(base + '/api/live?channel=omp%2Fsecond')).json();
+  const second = await noPrivateJson(await fetch(base + '/api/live?channel=omp%2Fsecond'));
   assert.deepEqual([second.channel, second.channels, second.messages.map(m => m.text)],
-    ['omp/second', [channel, 'omp/second'], ['second channel handoff']]);
-  assert.equal((await fetch(base + '/live?channel=omp%2Fsecond')).status, 200);
-  for (const path of ['/api/live?channel=omp%2Fother', '/live?channel=omp%2Fother', '/api/live?channel=omp%2Fsecond&x=1', '/live/app.js?channel=omp%2Fsecond']) {
-    assert.equal((await fetch(base + path)).status, 404, path);
+    ['omp/second', [channel, 'omp/second'], ['second channel reply', 'second channel handoff']]);
+  for (const path of ['/live', '/live?channel=omp%2Fsecond', '/live?thread=123',
+    ...['overview', 'queue', 'settled', 'activity'].map(view => `/live?view=${view}`),
+    `/live?thread=${foreign}&channel=omp%2Fsecond&view=activity`]) {
+    assert.equal((await fetch(base + path)).status, 200, path);
   }
+  for (const route of ['/live', '/api/live']) {
+    for (const query of ['?', '?channel=', '?channel=omp%2Fother', '?channel=OMP%2Fviewer', '?channel=omp%2Fviewer&channel=omp%2Fviewer',
+      '?thread=', '?thread=-1', '?thread=%2B1', '?thread=1.5', '?thread=1e3', '?thread=12%2F3', '?thread=1%20', '?thread=１',
+      `?thread=${'1'.repeat(129)}`, '?thread=1&thread=2', '?thread=1&%74hread=2', '?thread=1&&channel=omp%2Fviewer',
+      '?thread=1&', '?view=', '?view=Overview', '?view=holds', '?view=queue&view=activity', '?x=sensitive-invalid-value']) {
+      await generic404(await fetch(base + route + query));
+    }
+  }
+  for (const path of ['/api/live?view=overview', '/live/app.js?channel=omp%2Fsecond', '/sensitive-invalid-value',
+    `/api/live?thread=${foreign}`, `/api/live?channel=omp%2Fviewer&thread=${foreignReply}`, '/api/live?thread=999999999']) {
+    await generic404(await fetch(base + path));
+  }
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']) {
+    const refused = await fetch(`${base}/api/live?thread=${foreign}`, { method });
+    assert.equal(refused.status, 405, method);
+    assert.equal(refused.headers.get('allow'), 'GET');
+    await refused.arrayBuffer();
+  }
+  const allowedThread = await noPrivateJson(await fetch(`${base}/api/live?channel=omp%2Fsecond&thread=${foreignReply}`));
+  assert.equal(allowedThread.thread.root.id, foreign);
   const read = () => fetch(base + '/api/live');
-  assert.deepEqual((await (await read()).json()).messages, []);
+  assert.deepEqual((await noPrivateJson(await read())).messages, []);
   const id = await command('post', channel, 'handoff <script>not HTML</script>', '--no-sync');
-  await command('post', id, 'review reply', '--no-sync');
-  await command('tasks', 'create', channel, 'verify handoff', '--no-sync');
+  const reply = await command('post', id, 'review reply', '--no-sync');
+  await command('tasks', 'create', channel, 'verify handoff', '--label', `goal=${id}`, '--no-sync');
+  for (const target of [id, reply]) {
+    const response = await fetch(base + '/api/live?thread=' + target);
+    assert.equal(response.status, 200);
+    const { thread } = await noPrivateJson(response);
+    assert.equal(thread.root.id, id);
+    assert.equal(thread.root.text, 'handoff <script>not HTML</script>');
+    assert.deepEqual(thread.replies.map(r => [r.id, r.rootId]), [[reply, id]]);
+    assert.equal(thread.partial, undefined);
+    assert.deepEqual(thread.goalTasks.map(t => t.text), ['verify handoff']);
+  }
   const received = await read();
   const raw = await received.text();
   assert.equal(received.status, 200, raw);
@@ -194,7 +246,7 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   const claimedResponse = await read();
   const claimedRaw = await claimedResponse.text();
   assert.equal(claimedResponse.status, 200, claimedRaw);
-  assert.doesNotMatch(claimedRaw, /other channel content|private-claim-holder|"token"|"attachments"|"claim"|"actor"|"owner"/);
+  assert.doesNotMatch(claimedRaw, /other channel content|private-claim-holder|"token"|"attachments"|"claim"|"actor"|"owner"|"holder"|"principal"/);
   const [task] = JSON.parse(claimedRaw).tasks;
   assert.deepEqual(task, { ...data.tasks[0], state: 'claimed', leaseUntil: claimed.claim.until });
 
@@ -209,7 +261,7 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   await command(...holder, 'tasks', 'claim', failed);
   await command(...holder, 'tasks', 'fail', failed, '--', 'runner offline');
   const settledRaw = await (await read()).text();
-  assert.doesNotMatch(settledRaw, /private-claim-holder|"token"|"claim"|"actor"|"owner"/);
+  assert.doesNotMatch(settledRaw, /private-claim-holder|"token"|"claim"|"actor"|"owner"|"holder"|"principal"/);
   const queue = JSON.parse(settledRaw);
   const byId = Object.fromEntries(queue.tasks.map(entry => [entry.id, entry]));
   assert.deepEqual(byId[task.id].hold, { kind: 'needs_input', reason: 'Which region?' });
@@ -218,8 +270,48 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   assert.deepEqual(queue.settled.map(entry => [entry.id, entry.state, entry.outcome]),
     [[failed, 'failed', 'runner offline'], [done, 'completed', 'notes drafted']]);
   assert.ok(!queue.tasks.some(entry => entry.id === done || entry.id === failed));
+  const claimedThread = await noPrivateJson(await fetch(`${base}/api/live?thread=${task.id}`));
+  assert.equal(claimedThread.thread.root.hold.reason, 'Which region?');
+
+  // Seed large discussions over HTTP on this disposable Board, not through the viewer.
+  const hash = createHash('sha256').update(endpoint).digest('hex').slice(0, 32);
+  const { token } = JSON.parse(await readFile(join(configHome, 'board', 'local', `${hash}.json`), 'utf8'));
+  const post = async body => {
+    const response = await fetch(`${endpoint}/messages`, { method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, noSync: true }) });
+    assert.ok(response.ok, `Disposable Board post: HTTP ${response.status}`);
+    return (await response.json()).message.id;
+  };
+  const many = await post({ channel, text: 'Reply cap' });
+  for (let i = 0; i < 200; i++) await post({ re: many, text: `Reply ${i + 1}` });
+  const { thread: exact } = await noPrivateJson(await fetch(`${base}/api/live?thread=${many}`));
+  assert.equal(exact.replies.length, 200);
+  assert.equal(exact.partial, undefined);
+  const last = await post({ re: many, text: 'Reply 201' });
+  const { thread: capped, parents } = await noPrivateJson(await fetch(`${base}/api/live?thread=${many}`));
+  assert.equal(capped.partial, true);
+  assert.equal(capped.replies.length, 200);
+  assert.equal(capped.replies[0].text, 'Reply 1');
+  assert.equal(capped.replies.at(-1).text, 'Reply 200');
+  assert.equal(parents.find(p => p.id === many)?.text, 'Reply cap', 'an activity reply can link to an older root preview');
+  const { thread: anchored } = await noPrivateJson(await fetch(`${base}/api/live?thread=${last}`));
+  assert.equal(anchored.partial, true);
+  assert.equal(anchored.replies.length, 200);
+  assert.equal(anchored.replies.at(-1).id, last);
+
+  const large = await post({ channel, text: 'Byte cap' });
+  const text = '\u754c'.repeat(9_000);
+  for (let i = 0; i < 22; i++) await post({ re: large, text });
+  const { thread: bounded } = await noPrivateJson(await fetch(`${base}/api/live?thread=${large}`));
+  assert.equal(bounded.partial, true);
+  assert.ok(bounded.replies.length < 22 && bounded.replies.length > 0);
+  assert.equal(bounded.replies[0].text, text, 'included thread messages are not truncated');
+  assert.ok(Buffer.byteLength(JSON.stringify(bounded)) <= 512 * 1024);
   await stop();
-  assert.equal((await read()).status, 503);
+  const unavailable = await read();
+  assert.equal(unavailable.status, 503);
+  await noPrivateJson(unavailable);
 });
 
 test('entrypoints run when the checkout is reached through a symlink', async t => {

@@ -3,6 +3,7 @@ import { Schema } from "effect"
 /** One projected Board message, as `/api/live` returns it. Never the claim holder or task owner. */
 export const Entry = Schema.Struct({
   id: Schema.String,
+  rootId: Schema.String,
   replyTo: Schema.String,
   author: Schema.String,
   at: Schema.String,
@@ -25,6 +26,15 @@ export const Snapshot = Schema.Struct({
   messages: Schema.Array(Entry),
   tasks: Schema.Array(Entry),
   settled: Schema.Array(Entry),
+  parents: Schema.Array(Entry),
+  openCapped: Schema.optional(Schema.Boolean),
+  settledCapped: Schema.optional(Schema.Boolean),
+  thread: Schema.optional(Schema.Struct({
+    root: Entry,
+    replies: Schema.Array(Entry),
+    partial: Schema.optional(Schema.Boolean),
+    goalTasks: Schema.Array(Entry)
+  })),
   settledPartial: Schema.optional(Schema.Boolean)
 })
 export type Snapshot = typeof Snapshot.Type

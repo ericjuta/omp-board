@@ -3,8 +3,10 @@ import { Effect, Layer } from "effect"
 import "@ui-sdk/web/tabs"
 import { App } from "./App.ts"
 import { BoardFeed, decodeSnapshot } from "./machine.ts"
+import type { Problem, Target } from "./machine.ts"
+import { installNavigation } from "./navigation.ts"
 
-// A hidden tab reads nothing: the read waits until the page is visible again.
+// Do not poll hidden tabs. A read waiting for visibility is cancellable, too.
 const visible = Effect.callback<void>((resume) => {
   if (!document.hidden) return resume(Effect.void)
   const shown = () => { if (!document.hidden) resume(Effect.void) }
@@ -12,15 +14,21 @@ const visible = Effect.callback<void>((resume) => {
   return Effect.sync(() => document.removeEventListener("visibilitychange", shown))
 })
 
-const read = Effect.tryPromise(async (signal) => {
-  // The page URL names the channel (`/live?channel=…`); the server refuses any it was not configured with.
-  const response = await fetch(`/api/live${location.search}`, { cache: "no-store", signal })
-  if (!response.ok) throw new Error("Board unavailable")
-  return response.json() as Promise<unknown>
-}).pipe(Effect.flatMap(decodeSnapshot), Effect.timeout("5 seconds"))
+const read = ({ channel, thread }: Target) => Effect.gen(function*() {
+  const query = new URLSearchParams()
+  if (channel) query.set("channel", channel)
+  if (thread) query.set("thread", thread)
+  const response = yield* Effect.tryPromise({
+    try: signal => fetch(`/api/live${query.size ? `?${query}` : ""}`, { cache: "no-store", signal }),
+    catch: (): Problem => "unavailable"
+  })
+  if (!response.ok) return yield* Effect.fail<Problem>(response.status === 404 && thread ? "not-found" : "unavailable")
+  const data = yield* Effect.tryPromise({ try: () => response.json() as Promise<unknown>, catch: (): Problem => "unavailable" })
+  return yield* decodeSnapshot(data).pipe(Effect.mapError((): Problem => "unavailable"))
+}).pipe(Effect.timeoutOrElse({ duration: "8 seconds", orElse: () => Effect.fail<Problem>("unavailable") }))
 
+installNavigation()
 const Main = BrowserHost.mount(App, {}, document.getElementById("app")!).pipe(
-  Layer.provide(Layer.succeed(BoardFeed, { read: Effect.andThen(visible, read) }))
+  Layer.provide(Layer.succeed(BoardFeed, { read: target => Effect.andThen(visible, read(target)) }))
 )
-
 Layer.launch(Main).pipe(Effect.runFork)

@@ -2,49 +2,67 @@ import { Machine } from "@typeonce/effect-machine"
 import { Context, Effect, Schema } from "effect"
 import { Snapshot } from "./snapshot.ts"
 
-/** The one read the viewer performs. The browser entry point supplies `fetch`; tests supply a script. */
+export const Target = Schema.Struct({ channel: Schema.String, thread: Schema.String })
+export type Target = typeof Target.Type
+export type Problem = "not-found" | "unavailable"
+
+/** `thread` is the lookup ID: Board accepts either a root or a selected reply. */
 export class BoardFeed extends Context.Service<BoardFeed, {
-  readonly read: Effect.Effect<Snapshot, unknown>
+  readonly read: (target: Target) => Effect.Effect<Snapshot, Problem>
 }>()("viewer/BoardFeed") {}
 
-const held = { fields: { snapshot: Snapshot } }
+const fields = {
+  target: Target,
+  snapshot: Schema.optional(Snapshot),
+  failed: Schema.optional(Schema.Boolean),
+  problem: Schema.optional(Schema.Literals(["not-found", "unavailable"]))
+}
+export const FeedState = Schema.Struct(fields)
+export type FeedState = typeof FeedState.Type
+export const FeedEvents = Machine.events({ Navigate: { target: Target } })
 
-export const ViewerStates = Machine.state({
-  states: {
-    // Nothing has been read yet.
-    Connecting: {},
-    Unavailable: {},
-    // A read succeeded and the next one is due or in flight.
-    Live: held,
-    Refreshing: held,
-    // The last read failed; the snapshot shown is the last successful one.
-    Stale: held,
-    Recovering: held
-  }
-})
+export function sameTarget(a: Target, b: Target): boolean {
+  return a.channel === b.channel && a.thread === b.thread
+}
 
-const read = {
-  src: "read",
-  onDone: { target: "Live", data: ({ output }: { readonly output: Snapshot }) => ({ snapshot: output }) }
-} as const
-const keep = ({ state }: { readonly state: { readonly snapshot: Snapshot } }) => ({ snapshot: state.snapshot })
+const different = ({ state, event }: { state: FeedState; event: { target: Target } }) => !sameTarget(state.target, event.target)
+const moved = ({ state, event: { target } }: { state: FeedState; event: { target: Target } }): FeedState => {
+  if (!state.snapshot || state.target.channel !== target.channel) return { target }
+  const { thread: _oldThread, ...snapshot } = state.snapshot
+  return { target, snapshot, failed: state.failed }
+}
 
 export const ViewerMachine = Machine.make({
   id: "Viewer",
-  root: ViewerStates,
-  events: Machine.events({}),
-  effects: { read: Effect.flatMap(BoardFeed, (feed) => feed.read) },
+  root: Machine.state({ fields: { initial: Target }, states: { Reading: { fields }, Waiting: { fields } } }),
+  input: Target,
+  events: FeedEvents,
+  effects: { read: (target: Target) => Effect.flatMap(BoardFeed, (feed) => feed.read(target)) },
   timers: { poll: "5 seconds" }
 }).handle({
-  initial: { target: "Connecting" },
+  root: ({ input }) => ({ initial: input }),
+  initial: { target: "Reading", data: ({ root }) => ({ target: root.initial }) },
   states: {
-    Connecting: { invoke: { ...read, onFailure: { target: "Unavailable" } } },
-    Unavailable: { invoke: { src: "poll", onDone: { target: "Connecting" } } },
-    Live: { invoke: { src: "poll", onDone: { target: "Refreshing", data: keep } } },
-    Refreshing: { invoke: { ...read, onFailure: { target: "Stale", data: keep } } },
-    Stale: { invoke: { src: "poll", onDone: { target: "Recovering", data: keep } } },
-    Recovering: { invoke: { ...read, onFailure: { target: "Stale", data: keep } } }
+    Reading: {
+      on: { Navigate: { target: "Reading", reenter: true, guard: different, data: moved } },
+      invoke: {
+        src: "read",
+        input: ({ state }) => state.target,
+        onDone: { target: "Waiting", data: ({ state, output }: { state: FeedState; output: typeof Snapshot.Type }): FeedState => ({ target: state.target, snapshot: output }) },
+        onFailure: { target: "Waiting", data: ({ state: { target, snapshot }, error }: { state: FeedState; error: unknown }): FeedState => ({ target, snapshot, failed: true, problem: error === "not-found" ? "not-found" : "unavailable" }) }
+      }
+    },
+    Waiting: {
+      on: { Navigate: { target: "Reading", guard: different, data: moved } },
+      invoke: { src: "poll", onDone: { target: "Reading", data: ({ state: { target, snapshot, failed, problem } }: { state: FeedState }) => ({ target, snapshot, failed, problem }) } }
+    }
   }
 })
 
 export const decodeSnapshot = Schema.decodeUnknownEffect(Snapshot)
+
+export const ageSeconds = (now: number, at: string) => Math.max(0, Math.floor((now - Date.parse(at)) / 1000))
+export function freshness(feed: FeedState, now: number): "Connecting…" | "No data yet" | "Stale" | "Live" {
+  if (!feed.snapshot) return feed.problem ? "No data yet" : "Connecting…"
+  return feed.failed || feed.problem || now - Date.parse(feed.snapshot.checkedAt) > 15_000 ? "Stale" : "Live"
+}

@@ -2,26 +2,28 @@
 
 `/live` shows what an **operator-configured channel** on the existing Board needs from a person, what is queued, how recent work ended, and the latest handoffs and replies. This standalone viewer is inspired by Swarm’s live page, not a deployment of Swarm. It cannot post, claim tasks, or sync, and it needs no database or browser credentials.
 
-`VIEWER_CHANNEL` is one channel or a comma-separated list of at most 20; the first is the default. With more than one, the header links to each as `/live?channel=<path>`, so a reload or bookmark keeps the channel. The list is the audience boundary: a channel that is not listed is never read or named, and asking for it returns 404. Adding a channel means editing the list and restarting the viewer.
+`VIEWER_CHANNEL` is one channel or a comma-separated list of at most 20; the first is the default. The list is the audience boundary: asking for an unlisted channel gives a generic 404 without looking it up or echoing it. The header switches channels without leaving the selected view. It distinguishes connecting, no data yet, live and stale. The displayed age and lease countdowns tick locally; the viewer keeps the last good read on an outage and marks a snapshot over 15 seconds old as stale even if the refresh is still in flight.
 
-Four tabs, each a read of the same snapshot:
+- **Overview** (default): task counts, human gates and their questions, leases sorted by expiry, dependencies, ready work and recent outcomes. The count strip links to the next lease to end and to one waiting task and its dependencies. Only the human gates receive a strong accent. A lease bar represents a fixed 15-minute window, not a percentage of the original lease.
+- **Queue**: open tasks grouped by state, with creator names, hold questions, lease expiry and dependency links. The Board returns open tasks oldest first; the viewer shows at most 50 and identifies capped counts.
+- **Settled**: up to 10 recent failed, completed or canceled tasks, failed first, with reasons or results. The viewer scans at most the first 200 tasks because the Board's task listing only pages oldest first. It labels outcomes as recent and warns if that scan was incomplete.
+- **Activity**: the latest 50 Board messages and task records, newest first, with parent previews. Filter by All, Messages or Tasks. Tasks shows task records and their current state; the viewer does not invent claim or settlement events. Long messages expand in the page, without a separate scroll region.
 
-- **Needs a person**: tasks a session put on hold, with the kind of hold and its exact question. Answer in the thread from an OMP session; the viewer cannot reply.
-- **Queue**: up to 50 open tasks in the order **ready, claimed, waiting**. Counts are for the displayed page only. A claimed task shows when its lease expires, never the claim holder. A waiting task lists the tasks it depends on and their state.
-- **Settled**: the 10 most recently completed, failed or canceled tasks with their result or reason. The Board lists tasks oldest first only, so the viewer scans at most the first 200 tasks of the channel and says so when it stops there.
-- **Activity**: the latest 50 messages, newest first.
+### Links and threads
 
-Cards show routing labels and reply counts. Message previews are capped at 4,000 characters and rendered as plain text.
+`/live?channel=<path>&view=<overview|queue|settled|activity>&thread=<id>` is bookmarkable; all three keys are optional. For example: `/live?channel=omp%2Fcoordination&view=activity&thread=35`. In-page links update history so Back, Forward and reload restore the view. Tasks, replies, dependencies, parent previews and known `#id` references link to discussions. A reply link uses the root ID with a `#reply-<id>` fragment. Pasting a reply ID in `thread=` also works: the viewer opens the root and marks the selected reply. The reader shows full messages in chronological order, the root's task state (if any), and channel tasks whose `goal` label exactly matches the root ID. “Back to…” returns to the originating list and restores the link's focus when it is still present.
 
-The client follows the plugin’s `build-a-ui` skill: Effect UI renders the screen, an Effect Machine owns the read, poll and stale workflow, and UI SDK `ui-tabs` owns tab keyboard and ARIA behavior. Its dependencies stay in `viewer/ui`, outside the plugin runtime. `@effect/ui` is an unreleased snapshot pinned by commit in `viewer/ui/package.json`. Bundle it once per checkout, and again after every update, before starting the service (needs Bun):
+`GET /api/live` accepts optional `channel` and `thread` (decimal ID); only the page accepts `view`. The other routes accept no query keys. Bad or repeated query keys/values and unknown paths give a generic HTML 404. The adapter uses the pinned Board CLI's wire route, `GET /api/board/messages/:id`, directly over HTTP; it never runs the CLI at request time. It checks that the returned root belongs to the requested channel before returning any discussion. The thread preview includes up to 200 replies and up to 512 KiB of projected discussion, marked partial when capped. The earliest replies are retained, with space made for a later selected reply if needed. The Board reads behind a snapshot are not atomic.
+
+**What stays hidden:** Board credentials, claim holder, task owner, actor/principal fields, attachments and upstream errors are not sent to the browser. The author profile name is shown as the author or creator, never as an assignment or lease identity. Board text is plain text, with only known references turned into same-origin links. The viewer never writes, and has no post, approve, unblock, claim or sync controls.
+
+Effect UI renders the screen, an Effect Machine owns thread selection and the polling workflow, and the UI SDK tabs own tab keyboard and ARIA behavior. Client dependencies stay in `viewer/ui`, outside the plugin runtime. `@effect/ui` is pinned by commit. Bundle before starting the server (needs Bun):
 
 ```sh
 npm run build:viewer
 ```
 
-The server refuses to start without the bundle. The page loads one script of about 0.5 MB (160 kB gzipped) under a `script-src 'self'; style-src 'self'` policy.
-
-The browser checks every five seconds while visible. Open tabs share an in-flight server read and a short cache (including failures). On an outage the browser labels the last successful view as stale and retries. The Board reads behind one snapshot are not atomic.
+The server refuses to start without the bundle. The browser polls about every five seconds while visible. Tabs share coalesced channel reads and a short channel cache; concurrent reads of the same thread are also coalesced. The page loads only same-origin assets under a strict CSP.
 
 ## Run on `codex-lb`: private Tailscale Serve HTTPS
 
@@ -103,4 +105,11 @@ curl -fsS http://127.0.0.1:4101/api/live
 
 ## Test locally
 
-From the repository root, install the pinned Board CLI with `npm ci`, then run `node --test viewer/viewer.test.mjs`. The integration test starts the pinned `vb serve` on an ephemeral loopback port with isolated HOME/XDG directories and seeds only that disposable Board. It checks the real messages/tasks wire contract, channel isolation, lease, hold, dependency and outcome projection, and offline behavior. Other tests cover routing, coalescing, and the Serve identity and browser-origin boundary on a Unix socket. `npm --prefix viewer/ui test` drives the client’s machine with a scripted feed and a test clock: a failed refresh keeps the last snapshot as stale, recovery, and one read per poll. Rendering has no automated browser test; check tabs by keyboard, a markup-like message and an outage by hand against a disposable Board. The deployment steps above cover the smoke test through real Tailscale Serve.
+From the repository root, install the pinned Board CLI with `npm ci`. Then run:
+
+```sh
+(cd viewer/ui && npx tsc --noEmit && node --test src/*.test.ts)
+node --test viewer/viewer.test.mjs
+```
+
+The integration test starts the pinned `vb serve` on an ephemeral loopback port with isolated HOME/XDG directories and only writes to that disposable Board. Tests cover the query allowlist, root and reply reads, channel isolation, reply and byte caps, task projection, generic 404 headers, GET-only access, coalescing, Unix-socket Serve identity and browser-origin checks. The UI tests use a scripted feed and TestClock for obsolete reads, stale age during a hung read, failed thread refresh, and first-load recovery. For browser proof, check at narrow and wide widths, with a keyboard, and with markup-like Board text.
