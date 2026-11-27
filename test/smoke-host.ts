@@ -30,11 +30,11 @@ const { session, extensionsResult } = await createAgentSession({
 
 const runtimeErrors: unknown[] = [];
 const notifications: { message: string; type?: 'info' | 'warning' | 'error' }[] = [];
-const uiContext = {
+const uiContext: Pick<ExtensionUIContext, 'notify' | 'setWidget'> = {
   // OMP's built-in autoresearch extension updates a widget on startup and shutdown.
   setWidget() {},
   notify(message, type) { notifications.push({ message, type }); },
-} satisfies Pick<ExtensionUIContext, 'notify' | 'setWidget'>;
+};
 try {
   assert.deepEqual(extensionsResult.errors, [], 'OMP extension discovery reported errors');
   await initializeExtensions(session, {
