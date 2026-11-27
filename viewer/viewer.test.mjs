@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { get as httpGet } from 'node:http';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -241,6 +241,20 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   assert.deepEqual(task, { ...data.tasks[0], state: 'claimed', leaseUntil: claimed.claim.until });
   await stop();
   assert.equal((await read()).status, 503);
+});
+
+test('entrypoints run when the checkout is reached through a symlink', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'omp-viewer-link-'));
+  t.after(() => rm(dir, { force: true, recursive: true }));
+  await symlink(fileURLToPath(new URL('.', import.meta.url)), join(dir, 'viewer'));
+  // With no configuration each entrypoint must reach its own validation and
+  // fail loudly; exiting 0 would mean the main block was skipped.
+  for (const [file, expected] of [['serve-socket.mjs', /VIEWER_/], ['server.mjs', /VIEWER_CHANNEL/]]) {
+    const error = await promisify(execFile)(process.execPath, [join(dir, 'viewer', file)], { env: { PATH: process.env.PATH }, timeout: 10_000 })
+      .then(() => undefined, failure => failure);
+    assert(error, `${file} exited 0 without starting`);
+    assert.match(error.stderr, expected);
+  }
 });
 
 test('configuration requires an exact channel and a valid local port', () => {

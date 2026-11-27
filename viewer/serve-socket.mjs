@@ -1,5 +1,6 @@
 // Run under systemd with a private RuntimeDirectory and UMask=0077.
 import { boardReader, viewerServer } from './server.mjs';
+import { realpathSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -19,7 +20,9 @@ export function parseServeConfig(env) {
   return { authority, login };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node resolves this module through symlinks; resolve the launch path the same
+// way, or a checkout reached through a symlink would start nothing and exit 0.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const { RUNTIME_DIRECTORY: dir, VIEWER_CHANNEL: channel } = process.env;
   const serve = parseServeConfig(process.env);
   const info = await stat(dir);
