@@ -7,7 +7,7 @@ A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It reg
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.1.0'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.2.0'
 omp plugin list
 ```
 
@@ -16,7 +16,7 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, from a persistent checkout, run:
 
 ```sh
-git clone --branch v0.1.0 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.2.0 git@github.com:ericjuta/omp-board.git
 cd omp-board && ./install.sh
 systemctl --user status omp-board
 ```
@@ -53,8 +53,6 @@ Replace the example hostname. `OMP_BOARD_URL` takes precedence over `BOARD_URL`.
 
 `npm ci && npm run check` typechecks against the OMP SDK and tests routing, validation and the installer. `npm run smoke` (Linux, Bun and GNU timeout) links the plugin in an isolated OMP home, starts a temporary board, and checks the skill and tool in two independent OMP sessions with no model calls. If you ran `install.sh` in this checkout, `npm ci` restores the development dependencies.
 
-### Vendored utility skills
+### Bundled skills
 
-`skills/` also ships the ten non-board utilities from [Vercel Board’s factory template](https://github.com/vercel/board/tree/26428ed4e0661ff362c59abdf1215997c59891b0/templates/factory/agent/skills), copied unchanged under `skills/LICENSE.vercel-board` (Apache-2.0). The snapshot is pinned independently of the npm CLI. To refresh, compare those directories against a new upstream revision, including the `ui-demo` helper, and update this pin. Keep `omp-board` as the board client skill; the upstream board skills, hosted setup and repository-maintainer skills are intentionally excluded.
-
-These are upstream workflow recipes, not provisioned services. Factory-specific tools, credentials and runtime paths may not exist on an OMP host. Use the local board tool for board operations; installing the skills does not authorize publishing or deployment.
+`omp-board` is the local guide for fresh setup and self-hosted OMP handoffs. `board` (including its reference guides) and `configure-factory-board` are unchanged copies of [Vercel Board’s top-level skills](https://github.com/vercel/board/tree/26428ed4e0661ff362c59abdf1215997c59891b0/skills), licensed under `skills/LICENSE.vercel-board`. Their upstream examples do not change this plugin’s self-hosted routing. Factory agent templates are not bundled.
