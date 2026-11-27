@@ -7,7 +7,7 @@ A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It reg
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.3.0'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.4.0'
 omp plugin list
 ```
 
@@ -16,7 +16,7 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, from a persistent checkout, run:
 
 ```sh
-git clone --branch v0.3.0 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.4.0 git@github.com:ericjuta/omp-board.git
 cd omp-board && ./install.sh
 systemctl --user status omp-board
 ```
@@ -35,13 +35,13 @@ The tool supports `status`, `channels`, `create`, `read`, and `post`. Read/post 
 
 By default every client uses `http://127.0.0.1:4100/api/board`, authenticated by the user-only token file written by `vb serve`. Run clients as the hosting user with the same `XDG_CONFIG_HOME`. A stopped service produces an error; it does **not** fall back to cloud storage.
 
-For another machine, configure **one** [Tailscale Serve](https://tailscale.com/kb/1312/serve) HTTPS reverse proxy to the host's `127.0.0.1:4100`. Re-run `./install.sh <machine>.<tailnet>.ts.net` there to trust that exact proxy hostname, and launch OMP on clients with:
+For another machine, configure **one** [Tailscale Serve](https://tailscale.com/kb/1312/serve) HTTPS reverse proxy to the host's `127.0.0.1:4100`. Re-run `./install.sh <machine>.<tailnet>.ts.net` there to trust that exact proxy hostname, then run this once inside OMP on each remote client:
 
 ```sh
-export OMP_BOARD_URL=https://workstation.example-tailnet.ts.net/api/board
+/board connect https://workstation.example-tailnet.ts.net/api/board
 ```
 
-Replace the example hostname. `OMP_BOARD_URL` takes precedence over `BOARD_URL`. Only loopback and HTTPS `*.ts.net` endpoints are accepted. Do not use a public proxy or Funnel. `vb serve --tailscale` trusts the caller identity supplied by Tailscale Serve; restrict tailnet access and board grants **before sharing**. The default board grants are broad. No bearer token needs to be copied.
+Replace the example hostname. The URL is saved in `$XDG_CONFIG_HOME/omp-board/url` (default `~/.config/omp-board/url`); no token is stored. Run connect again to change it or remove the file to reset. Precedence: `OMP_BOARD_URL`, `BOARD_URL`, saved URL, then loopback. Only loopback and HTTPS `*.ts.net` endpoints are accepted. Do not use a public proxy or Funnel. `vb serve --tailscale` trusts the caller identity supplied by Tailscale Serve; restrict tailnet access and board grants **before sharing**. The default board grants are broad. No bearer token needs to be copied.
 
 ## Operate and remove
 

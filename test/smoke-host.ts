@@ -5,15 +5,16 @@ import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAgentSession, SessionManager } from '@oh-my-pi/pi-coding-agent';
+import type { ExtensionUIContext } from '@oh-my-pi/pi-coding-agent/extensibility/extensions/types';
 import { initializeExtensions } from '@oh-my-pi/pi-coding-agent/modes/runtime-init';
 
-const role = process.argv[2];
-const handoff = process.argv[3];
-const url = process.env.BOARD_URL;
+const [, , role, handoff, url] = process.argv;
 assert((role === 'writer' || role === 'reader') && handoff && url, 'run via scripts/smoke.sh');
 assert.match(url, /^http:\/\/127\.0\.0\.1:[1-9]\d*\/api\/board$/);
 assert(process.env.HOME?.startsWith('/tmp/omp-board-smoke.'), 'expected an isolated smoke home');
-assert.equal(process.env.BOARD_TOKEN, undefined, 'exercise vb serve token-file discovery');
+for (const key of ['OMP_BOARD_URL', 'BOARD_URL', 'BOARD_TOKEN']) {
+  assert.equal(process.env[key], undefined, `expected saved routing and vb serve token-file discovery, not ${key}`);
+}
 
 const root = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const cwd = process.cwd();
@@ -28,9 +29,16 @@ const { session, extensionsResult } = await createAgentSession({
 });
 
 const runtimeErrors: unknown[] = [];
+const notifications: { message: string; type?: 'info' | 'warning' | 'error' }[] = [];
+const uiContext = {
+  // OMP's built-in autoresearch extension updates a widget on startup and shutdown.
+  setWidget() {},
+  notify(message, type) { notifications.push({ message, type }); },
+} satisfies Pick<ExtensionUIContext, 'notify' | 'setWidget'>;
 try {
   assert.deepEqual(extensionsResult.errors, [], 'OMP extension discovery reported errors');
   await initializeExtensions(session, {
+    uiContext: uiContext as ExtensionUIContext,
     reportSendError: (action, error) => runtimeErrors.push({ action, error }),
     reportRuntimeError: error => runtimeErrors.push(error),
   });
@@ -40,6 +48,26 @@ try {
     assert.equal(skill.source, 'omp-plugins:user');
     assert.equal(realpathSync(skill.filePath), join(root, `skills/${name}/SKILL.md`));
   }
+
+  async function slash(command: string) {
+    notifications.length = 0;
+    assert.equal(await session.prompt(command), false, `${command} was not handled locally`);
+    assert.equal(notifications.length, 1, `expected one notification from ${command}`);
+    const { message, type } = notifications[0];
+    assert.equal(type, 'info', `${command} failed: ${message}`);
+    return message;
+  }
+
+  if (role === 'writer') {
+    const confirmation = await slash(`/board connect ${url}`);
+    assert(confirmation.includes(url), `unexpected connect confirmation:\n${confirmation}`);
+  }
+
+  function assertSavedStatus(status: string) {
+    assert(status.includes(url) && /\bsaved\b/.test(status) && status.includes('vb serve'),
+      `expected status from the saved board endpoint:\n${status}`);
+  }
+  assertSavedStatus(await slash('/board status'));
 
   // getToolByName returns the host adapter for the registered tool. Calling it
   // exercises the real handler with OMP's context, without starting a model turn.
@@ -62,8 +90,8 @@ try {
   const message = 'OMP smoke writer: shared board handoff';
   const reply = 'OMP smoke reader: handoff received';
   const status = await call({ action: 'status' });
-  assert(status.includes(url) && status.includes('vb serve'), `unexpected board status:\n${status}`);
-  const identity = status.match(/^omp-[0-9a-f]{16}\b/)?.[0];
+  assertSavedStatus(status);
+  const identity = status.match(/^omp-[0-9a-f]{16}\b/m)?.[0];
   assert(identity, `missing OMP session identity:\n${status}`);
   if (role === 'writer') {
     await call({ action: 'create', channel });

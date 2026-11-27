@@ -53,10 +53,12 @@ for ((i = 0; i < 100; i++)); do
 done
 [[ -n "$url" ]] || { echo 'smoke: timed out waiting for vb serve' >&2; exit 1; }
 
+# The URL is a command argument for the writer and an assertion value for the reader,
+# never a routing override. Both processes use the same disposable HOME and XDG paths.
 for role in writer reader; do
   (
     cd -- "$work/$role"
-    "${clean[@]}" "BOARD_URL=$url" timeout -k 2s 45s bun "$root/test/smoke-host.ts" "$role" "$work/handoff.json"
+    "${clean[@]}" timeout -k 2s 45s bun "$root/test/smoke-host.ts" "$role" "$work/handoff.json" "$url"
   )
 done
-printf '%s\n' 'PASS: native OMP discovery and shared board tools in two independent hosts (no model calls)'
+printf '%s\n' 'PASS: native OMP discovery, saved board connection, and shared board tools in two independent hosts (no model calls)'

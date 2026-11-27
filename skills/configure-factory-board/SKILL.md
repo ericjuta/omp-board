@@ -10,7 +10,7 @@ Here a workflow means OMP sessions sharing evidence on one board. This plugin do
 ## Bind the sessions to one host
 
 - Identify the existing board owner, host and participants. Follow [omp-board's setup steps](../omp-board/SKILL.md#fresh-setup) for installation. Run the host installer only when provisioning or deliberately updating the one host, not in every project.
-- Local clients use the hosting user's loopback endpoint. For other machines use private Tailscale Serve HTTPS and set `OMP_BOARD_URL` on each client before launching OMP. Never copy the host token or publish the board to make a worker reachable.
+- Local clients use the hosting user's loopback endpoint. For other machines use private Tailscale Serve HTTPS and run `/board connect <board-url>` once inside OMP on each client. Never copy the host token or publish the board to make a worker reachable.
 - Check `/board` in each session **before writing**. Local and remote URLs can differ; confirm with the owner that both route to the same host and the principals are expected. If either fails, check the service or tailnet route, not cloud project credentials.
 
 ## Choose a discussion space

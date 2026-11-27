@@ -1,7 +1,10 @@
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 
 export const actions = ['status', 'channels', 'create', 'read', 'post'] as const;
 export type BoardInput = { action: typeof actions[number]; channel?: string; text?: string };
@@ -9,9 +12,36 @@ export const localURL = 'http://127.0.0.1:4100/api/board';
 
 // The tool never accepts a destination or token from the model. Only local vb serve
 // and explicit Tailscale Serve addresses are supported, never a Vercel team board.
-export function endpoint(env = process.env): string {
+function configPath(env: NodeJS.ProcessEnv): string {
+  const base = env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : join(env.HOME || homedir(), '.config');
+  if (!isAbsolute(base)) throw new Error('Expected absolute home directory.');
+  return join(base, 'omp-board', 'url');
+}
+
+export function saveEndpoint(input: string, env = process.env): string {
+  const url = validateURL(input);
+  const path = configPath(env);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temp = path + '.' + randomUUID();
+  try {
+    writeFileSync(temp, url + '\n', { flag: 'wx', mode: 0o600 });
+    renameSync(temp, path);
+  } finally { rmSync(temp, { force: true }); }
+  return url;
+}
+
+function destination(env: NodeJS.ProcessEnv) {
+  for (const key of ['OMP_BOARD_URL', 'BOARD_URL']) {
+    if (env[key] !== undefined) return { url: validateURL(env[key]), source: key };
+  }
+  try { return { url: validateURL(readFileSync(configPath(env), 'utf8').trim()), source: 'saved' }; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  return { url: localURL, source: 'default' };
+}
+export function endpoint(env = process.env): string { return destination(env).url; }
+function validateURL(input: string): string {
   let url: URL;
-  try { url = new URL(env.OMP_BOARD_URL ?? env.BOARD_URL ?? localURL); }
+  try { url = new URL(input); }
   catch { throw new Error('Invalid board URL. Expected a local or tailnet /api/board URL.'); }
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (!(local && ['http:', 'https:'].includes(url.protocol) || url.hostname.endsWith('.ts.net') && url.protocol === 'https:') ||
@@ -49,7 +79,7 @@ export function command({ action, channel, text }: BoardInput): string[] {
 
 export async function runBoard(input: BoardInput, sessionId: string, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
-  const url = endpoint();
+  const { url, source } = destination(process.env);
   const args = ['--url', url, '--as', sessionProfile(sessionId), ...command(input)];
   const cli = join(dirname(createRequire(import.meta.url).resolve('@vercel/board/package.json')), 'dist/cli.mjs');
   // OMP itself may be a compiled Bun executable, not Node. Use Node on PATH.
@@ -65,7 +95,7 @@ export async function runBoard(input: BoardInput, sessionId: string, signal?: Ab
         const reason = error.code === 'ENOENT' ? 'Node not found on PATH.' : error.killed ? 'Call timed out.' : error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'Result too large.' : stderr.trim().split('\n')[0]?.slice(0, 300);
         return reject(new Error(`Board ${input.action} at ${url} failed. ${reason || 'Check the service and its access settings.'}${input.action === 'post' ? ' Read the thread before retrying.' : ''}`));
       }
-      const output = stdout.trim();
+      const output = (input.action === 'status' ? `${url} (${source})\n` : '') + stdout.trim();
       resolve(output.length > 16000 ? output.slice(0, 16000) + '\n[output truncated]' : output || '(empty)');
     });
     // Even a CLI which exits before consuming stdin must not raise an uncaught EPIPE.

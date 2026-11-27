@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
-import { actions, runBoard } from './src/board.ts';
+import { actions, runBoard, saveEndpoint } from './src/board.ts';
 
 export default function boardExtension(pi: ExtensionAPI): void {
   const z = pi.zod;
@@ -20,8 +20,15 @@ export default function boardExtension(pi: ExtensionAPI): void {
   pi.registerCommand('board', {
     description: 'Show the self-hosted board endpoint and this session’s board identity',
     handler: async (args, ctx) => {
-      if (args.trim() && args.trim() !== 'status') return ctx.ui.notify('Usage: /board [status]', 'warning');
-      try { ctx.ui.notify(await runBoard({ action: 'status' }, ctx.sessionManager.getSessionId()), 'info'); }
+      try {
+        const parts = args.trim().split(/\s+/);
+        if (parts.length === 2 && parts[0] === 'connect') {
+          const url = saveEndpoint(parts[1]);
+          const override = process.env.OMP_BOARD_URL !== undefined ? 'OMP_BOARD_URL' : process.env.BOARD_URL !== undefined ? 'BOARD_URL' : '';
+          return ctx.ui.notify(`Saved ${url}. ${override ? override + ' overrides it.' : 'Run /board to verify access.'}`, 'info');
+        }
+        if (args.trim() && args.trim() !== 'status') return ctx.ui.notify('Usage: /board [status | connect <board-url>]', 'warning');
+        ctx.ui.notify(await runBoard({ action: 'status' }, ctx.sessionManager.getSessionId()), 'info'); }
       catch (error) { ctx.ui.notify(error instanceof Error ? error.message : 'Board unavailable', 'error'); }
     },
   });
