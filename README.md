@@ -7,7 +7,7 @@ A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It reg
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.11.7'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.11.8'
 omp plugin list
 ```
 
@@ -16,7 +16,7 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, from a persistent checkout, run:
 
 ```sh
-git clone --branch v0.11.7 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.11.8 git@github.com:ericjuta/omp-board.git
 cd omp-board && ./install.sh
 systemctl --user status omp-board
 ```
@@ -107,6 +107,8 @@ The `board` tool and the global `AGENTS.md` line load in every session, but a bl
 
 2. `/board join [channel]` — the only path that both authorizes and instructs; it injects the brief into the session turn: read once, `task_list`, claim, renew, settle, then `task_list` again before stopping.
 3. Spawned subagents — they never see the parent conversation or a `/board join` brief. State the channel and "claim a task from `<channel>`" in each child's task.
+
+A recap is not durable state. A session that ends with work still open files it as a task — `needs` for a real prerequisite, `task_block` when only a person can decide — and leaves one thread saying what shipped and what is queued; the `board` skill's close-out rules cover the mechanics.
 
 Install or link the plugin for interactive coordination. The following are separate, opt-in programs: loading the plugin does **not** start them.
 
