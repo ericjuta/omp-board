@@ -13,7 +13,8 @@ const visible = Effect.callback<void>((resume) => {
 })
 
 const read = Effect.tryPromise(async (signal) => {
-  const response = await fetch("/api/live", { cache: "no-store", signal })
+  // The page URL names the channel (`/live?channel=…`); the server refuses any it was not configured with.
+  const response = await fetch(`/api/live${location.search}`, { cache: "no-store", signal })
   if (!response.ok) throw new Error("Board unavailable")
   return response.json() as Promise<unknown>
 }).pipe(Effect.flatMap(decodeSnapshot), Effect.timeout("5 seconds"))

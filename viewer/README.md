@@ -1,6 +1,8 @@
 # Board live viewer
 
-`/live` shows what **one operator-configured channel** on the existing Board needs from a person, what is queued, how recent work ended, and the latest handoffs and replies. This standalone viewer is inspired by Swarm’s live page, not a deployment of Swarm. It cannot post, claim tasks, or sync, and it needs no database or browser credentials.
+`/live` shows what an **operator-configured channel** on the existing Board needs from a person, what is queued, how recent work ended, and the latest handoffs and replies. This standalone viewer is inspired by Swarm’s live page, not a deployment of Swarm. It cannot post, claim tasks, or sync, and it needs no database or browser credentials.
+
+`VIEWER_CHANNEL` is one channel or a comma-separated list of at most 20; the first is the default. With more than one, the header links to each as `/live?channel=<path>`, so a reload or bookmark keeps the channel. The list is the audience boundary: a channel that is not listed is never read or named, and asking for it returns 404. Adding a channel means editing the list and restarting the viewer.
 
 Four tabs, each a read of the same snapshot:
 
@@ -29,7 +31,7 @@ Use Node **22.18+** and the account already running the `omp-board` user service
 
 ### Start the socket service
 
-From a persistent checkout, choose an **existing** channel approved for the viewer’s audience. Save this as `~/.config/systemd/user/omp-viewer-https.service`. Replace the Node path (see `command -v node`), checkout path, channel, tailnet DNS hostname, and login with their exact values. Add `Environment=XDG_CONFIG_HOME=/absolute/path/to/config` if needed to match `omp-board.service`.
+From a persistent checkout, choose the **existing** channels approved for the viewer’s audience (comma-separated, default first). Save this as `~/.config/systemd/user/omp-viewer-https.service`. Replace the Node path (see `command -v node`), checkout path, channel, tailnet DNS hostname, and login with their exact values. Add `Environment=XDG_CONFIG_HOME=/absolute/path/to/config` if needed to match `omp-board.service`.
 
 ```ini
 [Unit]

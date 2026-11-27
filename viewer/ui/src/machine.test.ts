@@ -6,7 +6,7 @@ import { test } from "node:test"
 import { BoardFeed, ViewerMachine } from "./machine.ts"
 import type { Snapshot } from "./snapshot.ts"
 
-const snapshot = (channel: string): Snapshot => ({ channel, checkedAt: "2030-01-01T00:00:00.000Z", messages: [], tasks: [], settled: [] })
+const snapshot = (channel: string): Snapshot => ({ channel, channels: [channel], checkedAt: "2030-01-01T00:00:00.000Z", messages: [], tasks: [], settled: [] })
 
 // Each read takes the next scripted outcome; the visited states and the channel each one holds are recorded.
 function visit(script: ReadonlyArray<Snapshot | "fail">, polls: number) {

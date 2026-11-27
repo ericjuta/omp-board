@@ -19,6 +19,8 @@ export type Entry = typeof Entry.Type
 
 export const Snapshot = Schema.Struct({
   channel: Schema.String,
+  /** Every channel the operator configured, default first. */
+  channels: Schema.Array(Schema.String),
   checkedAt: Schema.String,
   messages: Schema.Array(Entry),
   tasks: Schema.Array(Entry),

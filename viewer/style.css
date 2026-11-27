@@ -21,6 +21,11 @@ p { margin: .25rem 0; }
 #status.live::before { color: var(--ready); }
 #status.stale::before, #status.unavailable::before { color: var(--failed); }
 
+.channels { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .6rem; }
+.channels a { border: 1px solid var(--line); border-radius: 1rem; padding: .1rem .7rem; font: .85rem ui-monospace, monospace; color: var(--muted); text-decoration: none; }
+.channels a:hover { color: CanvasText; }
+.channels a[aria-current='page'] { color: CanvasText; border-color: var(--claimed); background: var(--soft); }
+.channels a:focus-visible { outline: 2px solid var(--claimed); outline-offset: 1px; }
 ui-tabs { display: block; margin-top: .75rem; }
 ui-tabs-list { display: flex; gap: .25rem; overflow-x: auto; border-bottom: 1px solid var(--line); }
 ui-tabs-list button { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font: inherit; padding: .5rem .75rem; white-space: nowrap; cursor: pointer; }

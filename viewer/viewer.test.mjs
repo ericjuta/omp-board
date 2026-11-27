@@ -164,7 +164,17 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   await command('channels', 'create', channel);
   await command('channels', 'create', 'omp/other');
   await command('post', 'omp/other', 'other channel content', '--no-sync');
-  const base = await start(t, boardReader({ channel, boardPort: new URL(endpoint).port, configHome }), { refreshMs: 0 });
+  await command('channels', 'create', 'omp/second');
+  await command('post', 'omp/second', 'second channel handoff', '--no-sync');
+  const base = await start(t, boardReader({ channel: `${channel}, omp/second`, boardPort: new URL(endpoint).port, configHome }), { refreshMs: 0 });
+  // The operator's list is the switcher: a listed channel is readable by name, an unlisted one is neither read nor named.
+  const second = await (await fetch(base + '/api/live?channel=omp%2Fsecond')).json();
+  assert.deepEqual([second.channel, second.channels, second.messages.map(m => m.text)],
+    ['omp/second', [channel, 'omp/second'], ['second channel handoff']]);
+  assert.equal((await fetch(base + '/live?channel=omp%2Fsecond')).status, 200);
+  for (const path of ['/api/live?channel=omp%2Fother', '/live?channel=omp%2Fother', '/api/live?channel=omp%2Fsecond&x=1', '/live/app.js?channel=omp%2Fsecond']) {
+    assert.equal((await fetch(base + path)).status, 404, path);
+  }
   const read = () => fetch(base + '/api/live');
   assert.deepEqual((await (await read()).json()).messages, []);
   const id = await command('post', channel, 'handoff <script>not HTML</script>', '--no-sync');
@@ -173,7 +183,7 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   const received = await read();
   const raw = await received.text();
   assert.equal(received.status, 200, raw);
-  assert.doesNotMatch(raw, /other channel content|"token"|"attachments"|"claim"|"owner"/);
+  assert.doesNotMatch(raw, /other channel content|omp\/other|second channel handoff|"token"|"attachments"|"claim"|"owner"/);
   const data = JSON.parse(raw);
   assert.deepEqual(data.messages.map(m => m.text), ['verify handoff', 'review reply', 'handoff <script>not HTML</script>']);
   assert.equal(data.messages[1].replyTo, id);
@@ -227,7 +237,7 @@ test('entrypoints run when the checkout is reached through a symlink', async t =
 });
 
 test('configuration requires an exact channel and a valid local port', () => {
-  for (const channel of [undefined, '', 'omp/*', 'omp/', 'https://board.test', '../omp']) {
+  for (const channel of [undefined, '', 'omp/*', 'omp/', 'https://board.test', '../omp', 'omp/viewer,', 'omp/viewer,omp/*']) {
     assert.throws(() => boardReader({ channel }), /VIEWER_CHANNEL/);
   }
   assert.throws(() => boardReader({ channel: 'omp/viewer', boardPort: '4100/path' }), /port/);

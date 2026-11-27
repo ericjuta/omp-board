@@ -134,6 +134,17 @@ export const App = Html.component({
         h.p.id("status").class(feed._tag.toLowerCase()).attr("role", "status").children(status),
         snapshot
           ? h.p.class("caption").children(`Last checked: ${new Date(now).toLocaleString()}`)
+          : null,
+        // Plain links: the channel lives in the page URL, so reload, back and bookmarks keep it.
+        snapshot && snapshot.channels.length > 1
+          ? h.nav.class("channels").attr("aria-label", "Channels").children(
+            snapshot.channels.map((channel) =>
+              channel === snapshot.channel
+                ? h.a.key(channel).attr("href", `/live?channel=${encodeURIComponent(channel)}`)
+                  .attr("aria-current", "page").children(channel)
+                : h.a.key(channel).attr("href", `/live?channel=${encodeURIComponent(channel)}`).children(channel)
+            )
+          )
           : null
       ),
       snapshot

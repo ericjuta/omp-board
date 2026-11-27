@@ -12,6 +12,7 @@ const MAX_BYTES = 4 * 1024 * 1024;
 const REFRESH_MS = 5_000;
 const TASK_PAGES = 4;
 const SETTLED_LIMIT = 10;
+const MAX_CHANNELS = 20;
 const settledStates = new Set(['completed', 'failed', 'canceled']);
 const assets = new Map(await Promise.all([
   ['/live', 'index.html', 'text/html'],
@@ -81,16 +82,20 @@ function project(message, { replies, states } = {}) {
   };
 }
 
-export function boardReader({ channel, boardPort = 4100, configHome } = {}) {
-  if (typeof channel !== 'string' || !/^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/i.test(channel) || channel.length > 500) {
-    throw new Error('Set VIEWER_CHANNEL to one exact Board channel path');
+export function boardReader({ channel: configured, boardPort = 4100, configHome } = {}) {
+  // The operator's list is the whole audience boundary: nothing outside it is readable or named.
+  const channels = typeof configured === 'string' ? [...new Set(configured.split(',').map(path => path.trim()))] : [];
+  if (!channels.length || channels.length > MAX_CHANNELS ||
+      channels.some(path => !/^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/i.test(path) || path.length > 500)) {
+    throw new Error(`Set VIEWER_CHANNEL to exact Board channel paths, comma-separated (at most ${MAX_CHANNELS}); the first is the default`);
   }
   const base = `http://${HOST}:${portNumber(boardPort)}/api/board`;
   const hash = createHash('sha256').update(base).digest('hex').slice(0, 32);
   const home = configHome || process.env.XDG_CONFIG_HOME || join(homedir(), '.config');
   if (!isAbsolute(home)) throw new Error('XDG_CONFIG_HOME must be absolute');
   const tokenFile = join(home, 'board', 'local', `${hash}.json`);
-  return async () => {
+  return Object.assign(async (channel = channels[0]) => {
+    if (!channels.includes(channel)) throw new Error('Channel not configured');
     // Read afresh so restarting vb serve does not require restarting the viewer.
     const signal = AbortSignal.timeout(3_000);
     const saved = JSON.parse(await readFile(tokenFile, { encoding: 'utf8', signal }));
@@ -120,6 +125,7 @@ export function boardReader({ channel, boardPort = 4100, configHome } = {}) {
     const task = entry => project(entry.message, { replies: entry.replies, states });
     return {
       channel,
+      channels,
       checkedAt: new Date().toISOString(),
       messages: messages.messages.slice(-LIMIT).filter(m => m.channel === channel).reverse().map(m => project(m)),
       tasks: open.tasks.slice(0, LIMIT).filter(visible).map(task),
@@ -127,25 +133,26 @@ export function boardReader({ channel, boardPort = 4100, configHome } = {}) {
         .sort((a, b) => (b.message.version ?? 0) - (a.message.version ?? 0)).slice(0, SETTLED_LIMIT).map(task),
       ...(scanCapped ? { settledPartial: true } : {}),
     };
-  };
+  }, { channels });
 }
 
 export function viewerServer(readSnapshot, { refreshMs = REFRESH_MS, serve } = {}) {
-  let pending;
-  let cached;
-  let checked;
-  const snapshot = async () => {
-    if (pending) return pending;
-    if (cached && performance.now() - checked < refreshMs) return cached;
-    pending = Promise.resolve().then(readSnapshot).then(
+  // One coalesced, cached read per configured channel; the key set is bounded by the reader's list.
+  const reads = new Map();
+  const snapshot = channel => {
+    const slot = reads.get(channel) ?? {};
+    reads.set(channel, slot);
+    if (slot.pending) return slot.pending;
+    if (slot.cached && performance.now() - slot.checked < refreshMs) return slot.cached;
+    slot.pending = Promise.resolve().then(() => readSnapshot(channel)).then(
       data => [200, JSON.stringify(data)],
       () => [503, JSON.stringify({ error: 'Board unavailable. Check the local Board service, channel and viewer configuration.' })],
     ).then(result => {
-      cached = result;
-      checked = performance.now();
+      slot.cached = result;
+      slot.checked = performance.now();
       return result;
-    }).finally(() => { pending = undefined; });
-    return pending;
+    }).finally(() => { slot.pending = undefined; });
+    return slot.pending;
   };
   const server = createServer({ requestTimeout: 10_000, headersTimeout: 5_000 }, async (req, res) => {
     const send = (status, type, body, extra) => {
@@ -173,10 +180,17 @@ export function viewerServer(readSnapshot, { refreshMs = REFRESH_MS, serve } = {
     }
     if (req.method !== 'GET') return send(405, 'text/plain', 'Method not allowed', { Allow: 'GET' });
     if (req.url === '/') return send(302, 'text/plain', 'See /live', { Location: '/live' });
-    const asset = assets.get(req.url);
+    // `/live` and `/api/live` take one optional `channel` from the reader's configured list; nothing else has a query.
+    const url = URL.parse(req.url, 'http://viewer');
+    const channel = url?.searchParams.get('channel') ?? undefined;
+    const picks = url?.pathname === '/live' || url?.pathname === '/api/live';
+    if (!url || (url.search && !(picks && url.searchParams.size === 1 && readSnapshot.channels?.includes(channel)))) {
+      return send(404, 'text/plain', 'Not found');
+    }
+    const asset = assets.get(url.pathname);
     if (asset) return send(200, ...asset);
-    if (req.url === '/api/live') {
-      const [status, body] = await snapshot();
+    if (url.pathname === '/api/live') {
+      const [status, body] = await snapshot(channel);
       return send(status, 'application/json', body);
     }
     return send(404, 'text/plain', 'Not found');
