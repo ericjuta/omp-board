@@ -64,9 +64,15 @@ function project(message, { replies, states, preview = false } = {}) {
   const until = state === 'claimed' ? task.claim?.until : undefined;
   const lease = typeof until === 'string' ? Date.parse(until) : NaN;
   // Routing labels only: board.* labels repeat the task state.
-  const labels = Object.entries(message.labels ?? {})
-    .filter(([key, value]) => !key.startsWith('board.') && typeof value === 'string')
-    .slice(0, 10).map(([key, value]) => clip(`${key}=${value}`, 120));
+  const labels = [];
+  let labelsPartial = false;
+  for (const [key, value] of Object.entries(message.labels ?? {})) {
+    if (key.startsWith('board.') || typeof value !== 'string') continue;
+    if (labels.length === 10) { labelsPartial = true; break; }
+    const label = `${key}=${value}`;
+    labels.push(clip(label, 120));
+    labelsPartial ||= label.length > 120;
+  }
   const needs = (Array.isArray(task?.needs) ? task.needs : []).filter(id => typeof id === 'string').slice(0, 20)
     .map(id => ({ id: clip(id, 128), state: states?.get(id) ?? '' }));
   const hold = state === 'blocked' ? task.blocked : undefined;
@@ -82,8 +88,9 @@ function project(message, { replies, states, preview = false } = {}) {
     state,
     ...(Number.isFinite(lease) ? { leaseUntil: new Date(lease).toISOString() } : {}),
     ...(labels.length ? { labels } : {}),
+    ...(labelsPartial ? { labelsPartial: true } : {}),
     ...(needs.length ? { needs } : {}),
-    ...(hold ? { hold: { kind: clip(hold.kind, 32), reason: clip(hold.reason, 1000) } } : {}),
+    ...(hold ? { hold: { kind: clip(hold.kind, 64), reason: clip(hold.reason, 1000) } } : {}),
     ...(outcome ? { outcome } : {}),
     ...(Number.isInteger(replies) && replies > 0 ? { replies } : {}),
   };

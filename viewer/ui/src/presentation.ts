@@ -14,7 +14,9 @@ export function duration(seconds: number) {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`
 }
 
-export const leaseCountdown = (seconds: number) => seconds ? `${duration(seconds)} left` : "Lease elapsed · awaiting refresh"
+export const leaseWindowSeconds = 15 * 60
+// Fill only the elapsed portion of the final 15 minutes, on the same scale for every lease.
+export const leaseWindowElapsed = (secondsLeft: number) => Math.max(0, leaseWindowSeconds - secondsLeft)
 
 export const compareLease = (a: Entry, b: Entry) =>
   (Date.parse(a.leaseUntil ?? "") || Infinity) - (Date.parse(b.leaseUntil ?? "") || Infinity)
@@ -24,10 +26,10 @@ export function nextLease(leased: ReadonlyArray<Entry>, now: number) {
   let elapsed: string | undefined
   for (const task of sorted) {
     const seconds = leaseSeconds(task.leaseUntil, now)
-    if (seconds && seconds > 0) return { id: task.id, text: `next ends ${duration(seconds)}` }
+    if (seconds && seconds > 0) return { id: task.id, seconds }
     if (seconds === 0) elapsed ??= task.id
   }
-  return elapsed === undefined ? undefined : { id: elapsed, text: "lease elapsed" }
+  return elapsed === undefined ? undefined : { id: elapsed, seconds: 0 }
 }
 
 export function waitingDetail(waiting: ReadonlyArray<Entry>) {
@@ -39,5 +41,3 @@ export function waitingDetail(waiting: ReadonlyArray<Entry>) {
   if (!task?.needs) return undefined
   return { id: task.id, needs: task.needs.slice(0, 2).map(need => need.id), more: Math.max(0, task.needs.length - 2) }
 }
-
-export const settledDetail = (capped: boolean | undefined) => capped ? " · latest of more" : ""

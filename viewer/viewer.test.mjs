@@ -267,6 +267,7 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   assert.deepEqual(byId[task.id].hold, { kind: 'needs_input', reason: 'Which region?' });
   assert.deepEqual(byId[waiting].needs, [{ id: task.id, state: 'blocked' }]);
   assert.deepEqual(byId[waiting].labels, ['step=ship']);
+  assert.equal(byId[waiting].labelsPartial, undefined);
   assert.deepEqual(queue.settled.map(entry => [entry.id, entry.state, entry.outcome]),
     [[failed, 'failed', 'runner offline'], [done, 'completed', 'notes drafted']]);
   assert.ok(!queue.tasks.some(entry => entry.id === done || entry.id === failed));
@@ -283,6 +284,12 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
     assert.ok(response.ok, `Disposable Board post: HTTP ${response.status}`);
     return (await response.json()).message.id;
   };
+  const withLabels = await post({ channel, text: 'Long routing labels',
+    labels: Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`route${i}`, 'x'.repeat(125)])) });
+  const { thread: labeled } = await noPrivateJson(await fetch(`${base}/api/live?thread=${withLabels}`));
+  assert.equal(labeled.root.labels.length, 10);
+  assert.equal(labeled.root.labels[0].length, 120);
+  assert.equal(labeled.root.labelsPartial, true);
   const many = await post({ channel, text: 'Reply cap' });
   for (let i = 0; i < 200; i++) await post({ re: many, text: `Reply ${i + 1}` });
   const { thread: exact } = await noPrivateJson(await fetch(`${base}/api/live?thread=${many}`));

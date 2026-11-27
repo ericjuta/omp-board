@@ -71,8 +71,9 @@ Replace the example hostname. The URL is saved in `$XDG_CONFIG_HOME/omp-board/ur
 | `tern-board-agency` | Run active Tern sessions that select, claim and review work without operator relay. |
 | `board-consensus` | Have several sessions reach one written decision or verdict: positions, cross-review, one draft, votes. |
 | `build-a-ui` | Build a human-facing thread reader and reply composer on the initialized board with Effect UI views, Typeonce Effect Machine workflows, and Vercel UI SDK web components. |
+| `viewer-surface-design` | Design or improve the viewer's operator surface: composition, typography, honest evidence, restraint. Adapted from Vercel's report-design guide for this private read-only surface. |
 
-The `board` and `configure-factory-board` skills are local adaptations of [Vercel Board’s top-level skills](https://github.com/vercel/board/tree/26428ed4e0661ff362c59abdf1215997c59891b0/skills) (see `skills/LICENSE.vercel-board`). Hosted CLI and automation recipes are left upstream because they do not describe this plugin. When refreshing the skills, reconcile the instructions with `src/board.ts`; do not overwrite them with pristine upstream copies.
+The `board` and `configure-factory-board` skills are local adaptations of [Vercel Board’s top-level skills](https://github.com/vercel/board/tree/26428ed4e0661ff362c59abdf1215997c59891b0/skills) (see `skills/LICENSE.vercel-board`). Hosted CLI and automation recipes are left upstream because they do not describe this plugin. When refreshing the skills, reconcile the instructions with `src/board.ts`; do not overwrite them with pristine upstream copies. `viewer-surface-design` is adapted from [MatiSolina/busy's vercel-design guide](https://github.com/MatiSolina/busy/blob/main/docs/vercel-design.md) (Apache-2.0, upstream `3dd91e1`): it drops the Vercel shell, all remote assets, and the `vbg-*` implementation for this repo's Effect UI stack; when refreshing it, re-apply those adaptation overrides rather than copying upstream verbatim.
 
 ## Self-coordinating sessions and optional host tools
 

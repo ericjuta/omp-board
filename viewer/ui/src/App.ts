@@ -5,7 +5,7 @@ import { Effect, Schema, Stream } from "effect"
 import { ageSeconds, FeedEvents, FeedState, freshness, sameTarget, ViewerMachine } from "./machine.ts"
 import { baseOf, canonicalThread, currentRoute, digits, href, Route, routeEvent, targetForRoute, targetOf, viewNames, views } from "./navigation.ts"
 import type { Entry, Snapshot } from "./snapshot.ts"
-import { cardId, compareLease, disclosureKey, leaseCountdown, leaseSeconds, nextLease, settledDetail, waitingDetail } from "./presentation.ts"
+import { cardId, compareLease, disclosureKey, duration, leaseSeconds, leaseWindowElapsed, leaseWindowSeconds, nextLease, waitingDetail } from "./presentation.ts"
 import type { CardScope } from "./presentation.ts"
 import { captureReadingAnchor, ReadingAnchor, RestoreReadingAnchor, RevealDisclosure } from "./viewport.ts"
 
@@ -49,16 +49,17 @@ const feed = Subscription.make("feed", Stream.unwrap(Effect.gen(function*() {
 const clock = Subscription.make("clock", Stream.tick("1 second").pipe(Stream.map(() => Msg.Tick({ now: Date.now() }))))
 
 const stateName: Record<string, string> = {
-  blocked: "Needs you", claimed: "Leased", ready: "Ready", waiting: "Waiting", completed: "Completed", failed: "Failed", canceled: "Canceled"
+  blocked: "Needs a person", claimed: "Leased", ready: "Ready", waiting: "Waiting", completed: "Completed", failed: "Failed", canceled: "Canceled"
 }
-const holdName: Record<string, string> = { needs_input: "Needs your input", awaiting_approval: "Awaiting your approval" }
+const holdName: Record<string, string> = { needs_input: "Needs your input", awaiting_approval: "Awaiting your approval", edited: "Edited while open" }
+const leaseDefinition = "A lease is a timed claim on a task."
 const openStates = ["blocked", "claimed", "ready", "waiting"]
 const closedStates = ["failed", "completed", "canceled"]
 const stateLabel = (state: string) => stateName[state] ?? (state || "Unknown")
 const isSettled = (entry: Entry) => closedStates.includes(entry.state)
 const orderSettled = (entries: ReadonlyArray<Entry>) => [...entries].sort((a, b) => Number(b.state === "failed") - Number(a.state === "failed"))
 
-const absoluteTime = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+const absoluteTime = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" })
 const dateLabel = (at: string) => Number.isFinite(Date.parse(at)) ? day.format(new Date(at)) : ""
 function ago(now: number, at: string) {
@@ -66,8 +67,9 @@ function ago(now: number, at: string) {
   return !Number.isFinite(seconds) ? "Unknown time" : seconds < 60 ? `${seconds}s ago` : seconds < 3600 ? `${Math.floor(seconds / 60)}m ago` :
     seconds < 86400 ? `${Math.floor(seconds / 3600)}h ago` : `${Math.floor(seconds / 86400)}d ago`
 }
-const time = (h: Html.H<Message>, at: string) => h.time.class("mono").attr("datetime", at)
-  .children(Number.isFinite(Date.parse(at)) ? absoluteTime.format(new Date(at)) : "—")
+const time = (h: Html.H<Message>, at: string) => Number.isFinite(Date.parse(at))
+  ? h.time.class("mono").attr("datetime", at).attr("title", at).children(absoluteTime.format(new Date(at)))
+  : h.span.children("Unknown time")
 
 interface Context {
   route: Route
@@ -83,8 +85,9 @@ const openHref = (ctx: Context, id: string) => {
   return href({ ...ctx.route, thread: root, reply: root === id ? "" : id })
 }
 const openLink = (h: Html.H<Message>, ctx: Context, id: string, label: string) => h.a.attr("data-route", "").attr("href", openHref(ctx, id)).children(label)
+const idLink = (h: Html.H<Message>, ctx: Context, id: string) => openLink(h, ctx, id, `#${id}`).class("mono")
 const primary = (h: Html.H<Message>, ctx: Context, entry: Entry, scope: string) =>
-  openLink(h, ctx, entry.id, `#${entry.id}`).id(`${scope}-link-${entry.id}`).class("mono primary").attr("aria-label", `Open thread for #${entry.id}`)
+  idLink(h, ctx, entry.id).id(`${scope}-link-${entry.id}`).class("mono primary").attr("aria-label", `Open thread for #${entry.id}`)
 
 // Split only known references. Text from Board is always a child string, never markup, a URL, or a style.
 function linked(h: Html.H<Message>, ctx: Context, text: string) {
@@ -101,28 +104,38 @@ function linked(h: Html.H<Message>, ctx: Context, text: string) {
 }
 const forRefs = (ctx: Context, refScope: string): Context => ({ ...ctx, refScope })
 
-const lease = (h: Html.H<Message>, entry: Entry, now: number) => {
+const lease = (h: Html.H<Message>, entry: Entry, now: number, explain = true) => {
+  if (entry.state !== "claimed") return null
   const left = leaseSeconds(entry.leaseUntil, now)
-  if (left === undefined) return null
   return h.div.class("lease").children(
-    h.p.class("mono lease-countdown").children(leaseCountdown(left)),
-    h.progress.attr("max", "900").attr("value", String(Math.min(900, left))).attr("aria-label", "Lease time left in a 15-minute window"),
-    h.span.class("caption").children("15-minute window")
+    explain ? h.p.class("caption").children(leaseDefinition) : null,
+    h.p.class("lease-countdown").children(left === undefined ? "No lease end time reported" : left === 0 ? "Lease time elapsed"
+      : ["Time left: ", h.span.class("mono").children(duration(left))]),
+    left === undefined ? null : h.div.class("lease-scale").children(
+      h.progress.attr("max", String(leaseWindowSeconds)).attr("value", String(leaseWindowElapsed(left)))
+        .attr("aria-label", "Elapsed time in the final 15 minutes of the lease"),
+      h.span.class("caption").children("Final 15 min elapsed"))
   )
 }
 const needs = (h: Html.H<Message>, ctx: Context, entry: Entry, scope: string) => entry.needs?.length
-  ? h.ul.class("needs").attr("aria-label", "Dependencies").children(entry.needs.map(need =>
-      h.li.key(need.id).children(openLink(h, ctx, need.id, `Needs #${need.id} · ${stateLabel(need.state).toLowerCase()}`)
-        .id(`${scope}-need-${entry.id}-${need.id}`).class("chip")))) : null
-const question = (h: Html.H<Message>, ctx: Context, entry: Entry, scope: string) => entry.hold
-  ? h.div.children(
-      h.p.class("hold-kind").children(holdName[entry.hold.kind] ?? "On hold"),
-      h.p.class("board-text question").children(linked(h, forRefs(ctx, `${scope}-hold-${entry.id}`), entry.hold.reason || "No question given."))) : null
+  ? h.div.class("needs").children(h.span.children("Needs:"),
+      h.ul.class("details").attr("aria-label", "Dependencies").children(entry.needs.map(need =>
+        h.li.key(need.id).children(idLink(h, ctx, need.id).id(`${scope}-need-${entry.id}-${need.id}`),
+          ` (${need.state ? stateLabel(need.state).toLowerCase() : "state not in view"})`)))) : null
+function question(h: Html.H<Message>, ctx: Context, entry: Entry, scope: string) {
+  if (!entry.hold) return null
+  const { kind, reason } = entry.hold
+  const label = Object.hasOwn(holdName, kind) ? holdName[kind] : kind ? `Hold: ${kind}` : "On hold"
+  return h.div.class("hold").children(h.p.class("hold-kind").children(label),
+    h.p.class("board-text question").children(linked(h, forRefs(ctx, `${scope}-hold-${entry.id}`), reason || "No question given.")))
+}
 const outcome = (h: Html.H<Message>, ctx: Context, entry: Entry, scope: string) => entry.outcome
   ? h.p.class("board-text outcome").children(linked(h, forRefs(ctx, `${scope}-outcome-${entry.id}`), entry.outcome)) : null
 const creator = (h: Html.H<Message>, entry: Entry) => h.p.class("caption").children(`Created by ${entry.author || "Unknown profile"}`)
 const labels = (h: Html.H<Message>, entry: Entry) => entry.labels?.length
-  ? h.ul.class("labels").attr("aria-label", "Labels").children(entry.labels.map(label => h.li.key(label).class("label mono").children(label))) : null
+  ? h.div.class("label-list").children(
+      h.ul.class("details").attr("aria-label", "Routing labels").children(entry.labels.map((label, i) => h.li.key(String(i)).children(label))),
+      entry.labelsPartial ? h.p.children("Up to 10 labels shown, shortened at 120 characters.") : null) : null
 
 function preview(h: Html.H<Message>, ctx: Context, entry: Entry, scope: CardScope, kind = "") {
   const id = `${scope}-text-${entry.id}`
@@ -143,54 +156,64 @@ function preview(h: Html.H<Message>, ctx: Context, entry: Entry, scope: CardScop
   )
 }
 
-function cards(h: Html.H<Message>, ctx: Context, entries: ReadonlyArray<Entry>, scope: CardScope, empty: string, compact = false) {
+function cards(h: Html.H<Message>, ctx: Context, entries: ReadonlyArray<Entry>, scope: CardScope, empty: string) {
   return entries.length ? h.ul.class("cards").children(entries.map(entry =>
     h.li.key(entry.id).id(cardId(scope, entry.id)).attr("data-reading-card", "").class(`card${entry.hold ? " gate" : ""}`).children(
       question(h, ctx, entry, scope),
       preview(h, ctx, entry, scope, "task-title"),
       outcome(h, ctx, entry, scope),
       h.div.class("meta").children(primary(h, ctx, entry, scope), isSettled(entry) ? h.span.children(stateLabel(entry.state)) : null,
-        !compact && entry.replies ? h.span.children(`${entry.replies} ${entry.replies === 1 ? "reply" : "replies"}`) : null),
-      needs(h, ctx, entry, scope), lease(h, entry, ctx.now), creator(h, entry), compact ? null : labels(h, entry)
+        scope !== "overview" && entry.replies ? h.span.children(`${entry.replies} ${entry.replies === 1 ? "reply" : "replies"}`) : null,
+        creator(h, entry)),
+      needs(h, ctx, entry, scope), lease(h, entry, ctx.now, false), scope === "overview" ? null : labels(h, entry)
     ))) : h.p.class("empty").children(empty)
 }
 const cappedOpen = (h: Html.H<Message>, snapshot: Snapshot) => snapshot.openCapped
-  ? h.p.class("caption").children("50+ open tasks. Counts by state cover the first 50 only.") : null
+  ? h.p.class("caption").children("Open-task counts and lists cover only the 50 oldest open tasks.") : null
 const cappedScan = (h: Html.H<Message>, snapshot: Snapshot) => snapshot.settledPartial
-  ? h.p.class("caption").children("Task scan incomplete: only the first 200 tasks were scanned for outcomes.") : null
+  ? h.p.class("caption").children("Only the first 200 tasks were checked. Outcomes from later tasks may be missing.") : null
+const cappedOutcomes = (h: Html.H<Message>, snapshot: Snapshot) => snapshot.settledCapped
+  ? h.p.class("caption").children("Showing 10 recent outcomes. More were found.") : null
 
 function overview(h: Html.H<Message>, ctx: Context, snapshot: Snapshot) {
   const groups = Object.fromEntries(openStates.map(state => [state, snapshot.tasks.filter(task => task.state === state)]))
   const settled = orderSettled(snapshot.settled)
   const failed = settled.filter(task => task.state === "failed").length
-  const sample = settledDetail(snapshot.settledCapped)
   const next = nextLease(groups.claimed!, ctx.now)
   const waiting = waitingDetail(groups.waiting!)
   const cell = (name: string, area: string, count: number) => h.div.class(`count count-${area}`).children(
-    h.dt.children(name), h.dd.class("count-number mono").children(String(count)))
-  const lane = (title: string, entries: ReadonlyArray<Entry>, area: string, empty: string) => h.section.class(area).children(
-    h.h3.children(title), area === "recent" ? cappedScan(h, snapshot) : null, cards(h, ctx, entries, "overview", empty, true))
+    h.dt.children(name), h.dd.class("count-number").children(String(count)))
+  const lane = (title: string, entries: ReadonlyArray<Entry>, area: string, empty: string) => h.section.class(`lane ${area}`).children(
+    h.header.class("section-heading").children(h.h3.children(title),
+      area === "recent" ? [cappedOutcomes(h, snapshot), cappedScan(h, snapshot)] : null,
+      area === "leased" && entries.length ? h.p.class("caption").children(leaseDefinition) : null),
+    cards(h, ctx, entries, "overview", empty))
   return h.section.class("overview").children(
-    h.h2.children("Overview"),
-    h.dl.class("counts").children(
-      cell("Needs you", "holds", groups.blocked!.length),
-      cell("Leased", "leased", groups.claimed!.length).children(next ? h.dd.class("count-detail").children(
-        openLink(h, ctx, next.id, `${next.text} · #${next.id}`).id(`overview-strip-lease-${next.id}`).class("numeric")) : null),
-      cell("Ready", "ready", groups.ready!.length),
-      cell("Waiting", "waiting", groups.waiting!.length).children(waiting ? h.dd.class("count-detail").children(
-        openLink(h, ctx, waiting.id, `#${waiting.id}`).id(`overview-strip-waiting-${waiting.id}`).class("mono"), " needs ",
-        waiting.needs.map(id => h.span.key(id).children(openLink(h, ctx, id, `#${id}`).id(`overview-strip-need-${id}`).class("mono"), " ")),
-        waiting.more ? `+${waiting.more} more` : null) : null),
-      h.div.class("count count-settled").children(h.dt.children("Settled (recent)"),
-        h.dd.children(h.span.class("count-number mono").children(String(settled.length)),
-          sample ? h.span.class("count-detail").children(sample) : null,
-          failed ? h.span.class("count-detail").children(` · ${failed} failed`) : null))
+    h.h2.class("visually-hidden").children("Overview"),
+    h.div.class("count-strip").children(
+      h.dl.class("counts").children(
+        cell("Needs you", "holds", groups.blocked!.length),
+        cell("Leased", "leased", groups.claimed!.length).children(next ? h.dd.class("count-detail").children(
+          h.a.attr("data-route", "").attr("href", openHref(ctx, next.id)).id(`overview-strip-lease-${next.id}`)
+            .attr("aria-label", next.seconds ? `Next lease ends in ${duration(next.seconds)}: #${next.id}` : `Lease time elapsed: #${next.id}`).children(
+            h.span.class("mono").children(`#${next.id}`), " ",
+            next.seconds ? ["ends in ", h.span.class("mono").children(duration(next.seconds))] : "lease elapsed")) : null),
+        cell("Ready", "ready", groups.ready!.length),
+        cell("Waiting", "waiting", groups.waiting!.length).children(waiting ? h.dd.class("count-detail").children(
+          idLink(h, ctx, waiting.id).id(`overview-strip-waiting-${waiting.id}`), " needs ",
+          waiting.needs.map(id => h.span.key(id).children(idLink(h, ctx, id).id(`overview-strip-need-${id}`), " ")),
+          waiting.more ? h.span.class("more-dependencies").children(`+${waiting.more} more`) : null) : null),
+        cell("Settled", "settled", settled.length).children(h.dd.class("count-detail").children(
+          snapshot.settledPartial ? "Partial scan" : snapshot.settledCapped ? "Latest 10 shown" : "Recent",
+          snapshot.settledPartial && snapshot.settledCapped ? " · 10 shown" : null,
+          failed ? ` · ${failed} failed` : null))
+      ),
+      cappedOpen(h, snapshot)
     ),
-    cappedOpen(h, snapshot),
     !snapshot.tasks.length && !settled.length && !snapshot.messages.length && !snapshot.settledPartial
       ? h.p.class("empty").children("No tasks or activity in this channel yet.")
       : h.div.class("lanes").children(
-        lane("Needs you", groups.blocked!, "holds", "Nothing is waiting on you."),
+        lane("Needs a person", groups.blocked!, "holds", "Nothing in view needs a person."),
         lane("Leased", groups.claimed!.sort(compareLease), "leased", "No leased tasks."),
         lane("Waiting", groups.waiting!, "waiting", "No tasks waiting on dependencies."),
         lane("Ready", groups.ready!, "ready", "Nothing ready."),
@@ -204,22 +227,25 @@ function grouped(h: Html.H<Message>, ctx: Context, entries: ReadonlyArray<Entry>
     let group = entries.filter(entry => entry.state === state)
     if (!group.length) return null
     if (state === "claimed") group = group.sort(compareLease)
-    return h.section.key(state).class("group").children(h.h3.children(`${stateLabel(state)} (${group.length})`), cards(h, ctx, group, scope, ""))
+    return h.section.key(state).class("group").children(h.header.class("section-heading").children(
+      h.h3.children(`${stateLabel(state)} (${group.length})`),
+      state === "claimed" ? h.p.class("caption").children(leaseDefinition) : null), cards(h, ctx, group, scope, ""))
   })
 }
-const queue = (h: Html.H<Message>, ctx: Context, snapshot: Snapshot) => h.section.children(
-  h.h2.children("Queue"), cappedOpen(h, snapshot),
+const queue = (h: Html.H<Message>, ctx: Context, snapshot: Snapshot) => h.section.class("list-view").children(
+  h.header.class("section-heading").children(h.h2.children("Queue"), cappedOpen(h, snapshot)),
   snapshot.tasks.length ? grouped(h, ctx, snapshot.tasks, "queue", openStates) : h.p.class("empty").children("No open tasks.")
 )
-const settledList = (h: Html.H<Message>, ctx: Context, snapshot: Snapshot) => h.section.children(
-  h.h2.children("Settled"), h.p.class("caption").children(snapshot.settledCapped ? "Showing 10 recent outcomes · more tasks settled" : "Recent outcomes · at most 10 tasks"), cappedScan(h, snapshot),
+const settledList = (h: Html.H<Message>, ctx: Context, snapshot: Snapshot) => h.section.class("list-view").children(
+  h.header.class("section-heading").children(h.h2.children("Settled"),
+    h.p.class("caption").children("Recent outcomes for failed, completed or canceled tasks."), cappedOutcomes(h, snapshot), cappedScan(h, snapshot)),
   cards(h, ctx, orderSettled(snapshot.settled), "settled", "No recent outcomes.")
 )
 
 function activity(h: Html.H<Message>, ctx: Context, snapshot: Snapshot, filter: typeof Filter.Type) {
   const messages = snapshot.messages.filter(entry => filter === "All" || (filter === "Messages" ? !entry.state : Boolean(entry.state)))
-  return h.section.children(
-    h.h2.children("Activity"), h.p.class("caption").children("Latest 50 Board messages and task records · newest first"),
+  return h.section.class("list-view").children(
+    h.h2.children("Activity"),
     h.fieldset.class("filter").children(h.legend.children("Filter activity"), filters.map(value =>
       h.label.key(value).children(h.input.attr("type", "radio").attr("name", "activity-filter").prop("checked", filter === value)
         .on("change", () => Msg.Filtered({ value })), value))),
@@ -248,7 +274,7 @@ function discussion(h: Html.H<Message>, ctx: Context, feed: FeedState) {
   const thread = ctx.route.reply && found?.root.id !== ctx.route.thread ? undefined : found
   const ownId = `thread-${ctx.route.thread}`
   const back = h.a.attr("data-route", "").attr("data-back", "").attr("href", href(baseOf(ctx.route))).children(`Back to ${viewNames[ctx.route.view]}`)
-  if (!thread) return h.section.children(back, h.h2.id(ownId).attr("tabindex", "-1").children("Thread"),
+  if (!thread) return h.section.class("thread").children(back, h.h2.id(ownId).attr("tabindex", "-1").children("Thread"),
     h.p.class("empty").children(feed.problem === "not-found" ? "Thread not found in this channel." : feed.problem ? "Thread unavailable · retrying." : "Loading thread…"))
   const messages = [thread.root, ...thread.replies]
   const latestId = thread.replies.at(-1)?.id
@@ -257,29 +283,32 @@ function discussion(h: Html.H<Message>, ctx: Context, feed: FeedState) {
   const markedId = ctx.route.reply || (ctx.route.thread !== thread.root.id ? ctx.route.thread : "")
   return h.section.class("thread").attr("data-thread-route", href(ctx.route)).children(
     h.nav.class("thread-nav").attr("aria-label", "Thread navigation").children(back,
-      h.a.attr("data-jump", "").attr("href", latestId ? `#reply-${latestId}` : `#message-${thread.root.id}`).children("Jump to latest")),
-    h.h2.id(ownId).attr("tabindex", "-1").children("Thread ", h.span.class("mono").children(`#${thread.root.id}`)),
-    feed.problem ? h.p.class("caption").children(feed.problem === "not-found" ? "Thread not found on refresh · showing the last good read." : "Thread refresh unavailable · showing the last good read.") : null,
-    thread.partial ? h.p.class("caption").children("Partial discussion · the reply count or size limit was reached.") : null,
+      h.a.attr("data-jump", "").attr("href", latestId ? `#reply-${latestId}` : `#message-${thread.root.id}`).children(thread.partial ? "Jump to last shown" : "Jump to latest")),
+    h.header.class("section-heading").children(
+      h.h2.id(ownId).attr("tabindex", "-1").children("Thread ", h.span.class("mono").children(`#${thread.root.id}`)),
+      feed.problem ? h.p.class("caption").children(feed.problem === "not-found" ? "Thread not found on refresh. Showing the last successful read." : "Thread refresh failed. Showing the last successful read.") : null),
     thread.root.state ? h.section.class(`card task-state${thread.root.hold ? " gate" : ""}`).children(
       h.h3.children("Task state: ", stateLabel(thread.root.state)), question(h, ctx, thread.root, "thread"),
       needs(h, ctx, thread.root, "thread"), lease(h, thread.root, ctx.now), outcome(h, ctx, thread.root, "thread"), creator(h, thread.root)) : null,
-    h.ol.class("discussion").children(messages.map((entry, i) => {
-      const date = dateLabel(entry.at)
-      const root = i === 0
-      const marked = markedId === entry.id
-      return h.li.key(entry.id).id(`${root ? "message" : "reply"}-${entry.id}`).attr("tabindex", "-1").class(marked ? "marked" : "").children(
-        date && (root || date !== dateLabel(messages[i - 1]!.at)) ? h.p.class("date").children(date) : null,
-        h.div.class("meta").children(
-          h.strong.children(entry.author || "Unknown profile"), h.span.class("mono").children(`#${entry.id}`), time(h, entry.at),
-          h.span.class("caption").children(ago(ctx.now, entry.at)), marked ? h.span.class("selected").children("Selected reply") : null),
-        h.p.class("board-text").children(linked(h, forRefs(ctx, `thread-message-${entry.id}`), entry.text)))
-    })),
-    goal.length ? h.section.class("goal").children(h.h3.children("Tasks for this goal"),
+    h.div.class("evidence").children(
+      thread.partial ? h.p.class("caption").children("Some replies are not shown. The discussion is limited to 200 replies or 512 KiB.") : null,
+      h.ol.class("discussion").children(messages.map((entry, i) => {
+        const date = dateLabel(entry.at)
+        const root = i === 0
+        const marked = markedId === entry.id
+        return h.li.key(entry.id).id(`${root ? "message" : "reply"}-${entry.id}`).attr("tabindex", "-1").class(marked ? "marked" : "").children(
+          date && (root || date !== dateLabel(messages[i - 1]!.at)) ? h.p.class("date").children(date) : null,
+          h.div.class("meta").children(
+            h.strong.children(entry.author || "Unknown profile"), h.span.class("mono").children(`#${entry.id}`), time(h, entry.at),
+            h.span.class("caption").children(ago(ctx.now, entry.at)), marked ? h.span.class("selected").children("Selected reply") : null),
+          h.p.class("board-text").children(linked(h, forRefs(ctx, `thread-message-${entry.id}`), entry.text)))
+      }))),
+    goal.length || feed.snapshot?.settledPartial ? h.section.class("goal").children(h.header.class("section-heading").children(
+      h.h3.children("Tasks for this goal"),
       h.p.class("caption").children(`${goal.length - open} settled · ${open} open`),
-      feed.snapshot?.settledPartial ? h.p.class("caption").children("Task scan capped at 200; some goal tasks may be missing.") : null,
+      feed.snapshot?.settledPartial ? h.p.class("caption").children("The all-task scan covers only the first 200 tasks. Some goal tasks may be missing.") : null),
       grouped(h, ctx, goal, "goal", [...openStates, ...closedStates]))
-      : feed.snapshot?.settledPartial ? h.p.class("caption").children("Task scan capped at 200; goal tasks may be missing.") : null
+      : null
   )
 }
 
@@ -321,20 +350,22 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
     const channel = snapshot?.channel || route.channel || model.channels[0] || ""
     const ctx: Context = { route, entries, now, channel, expanded: new Set(model.expanded) }
     const status = freshness(shown, now)
-    const detail = snapshot ? status === "Live" ? ` · updated ${ago(now, snapshot.checkedAt)}` : ` · last good read ${ago(now, snapshot.checkedAt)} · retrying`
-      : status === "No data yet" ? " · retrying" : ""
+    const readFailed = shown.failed || shown.problem
     const content = route.thread ? discussion(h, ctx, shown) : snapshot
       ? route.view === "overview" ? overview(h, ctx, snapshot) : route.view === "queue" ? queue(h, ctx, snapshot)
         : route.view === "settled" ? settledList(h, ctx, snapshot) : activity(h, ctx, snapshot, model.filter)
-      : h.section.children(h.h2.children(viewNames[route.view]), h.p.class("empty").children(shown.problem ? "Waiting for a successful Board read." : "Reading Board…"))
+      : h.section.class("section-heading").children(h.h2.children(viewNames[route.view]), h.p.class("empty").children(shown.problem ? "Waiting for a successful Board read." : "Reading Board…"))
     return h.div.class("shell").children(
       h.a.class("skip").attr("href", "#main").children("Skip to main content"),
       h.header.class("masthead").children(
-        h.p.class("eyebrow mono").children("BOARD / READ ONLY"), h.h1.children(channel || "Board viewer"),
+        h.p.class("surface-id").children("omp-board / read-only"),
+        h.h1.children(channel ? h.span.class("mono").children(channel) : "Board viewer"),
         h.div.class("head-tools").children(
-          h.p.class("freshness").children(h.span.id("status").attr("role", "status").attr("aria-live", "polite").children(status), h.span.children(detail)),
+          h.p.class("freshness").children(h.span.id("status").attr("role", "status").attr("aria-live", "polite")
+            .children(status, readFailed ? snapshot ? " · Refresh failed" : " · Read failed" : null),
+            snapshot ? [" · Last read ", time(h, snapshot.checkedAt), ` (${ago(now, snapshot.checkedAt)})`] : null),
           model.channels.length > 1 ? h.nav.class("channels").attr("aria-label", "Channels").children(model.channels.map((name, i) =>
-            h.a.key(name).attr("data-route", "").attr("href", href({ ...baseOf(route), channel: i === 0 ? "" : name })).class("chip")
+            h.a.key(name).attr("data-route", "").attr("href", href({ ...baseOf(route), channel: i === 0 ? "" : name })).class("mono")
               .attr("aria-current", name === channel ? "true" : "false").children(name))) : null
         )
       ),

@@ -11,6 +11,7 @@ export const Entry = Schema.Struct({
   state: Schema.String,
   leaseUntil: Schema.optional(Schema.String),
   labels: Schema.optional(Schema.Array(Schema.String)),
+  labelsPartial: Schema.optional(Schema.Boolean),
   needs: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.String, state: Schema.String }))),
   hold: Schema.optional(Schema.Struct({ kind: Schema.String, reason: Schema.String })),
   outcome: Schema.optional(Schema.String),
