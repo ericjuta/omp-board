@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Board live viewer</title>
+  <link rel="stylesheet" href="/live/style.css">
+  <script type="module" src="/live/app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">BOARD / READ ONLY</p>
+      <h1>Live viewer</h1>
+      <p id="channel"></p>
+      <p id="status" role="status">Connecting to Board…</p>
+      <p id="last-checked"></p>
+      <noscript>This viewer needs JavaScript to refresh Board activity.</noscript>
+    </header>
+    <section aria-labelledby="tasks-title">
+      <h2 id="tasks-title">Open tasks</h2>
+      <p class="caption">First 50 open tasks in Board order.</p>
+      <ul id="tasks"></ul>
+    </section>
+    <section aria-labelledby="activity-title">
+      <h2 id="activity-title">Recent activity</h2>
+      <p class="caption">Latest 50 messages, newest first. Replies show their parent ID.</p>
+      <ul id="activity"></ul>
+    </section>
+  </main>
+</body>
+</html>

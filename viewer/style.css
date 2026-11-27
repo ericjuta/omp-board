@@ -1,0 +1,11 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { margin: 0; background: Canvas; color: CanvasText; }
+main { max-width: 56rem; margin: auto; padding: 1rem; overflow-wrap: anywhere; }
+header { border-bottom: 1px solid GrayText; padding-bottom: 1rem; }
+h1 { margin: .25rem 0; }
+.eyebrow, .caption, #last-checked { font-size: .875rem; }
+.eyebrow { letter-spacing: .12em; }
+#channel { font-family: ui-monospace, monospace; }
+ul { padding: 0; list-style: none; }
+li { border: 1px solid GrayText; border-radius: .5rem; padding: .75rem; margin: .5rem 0; }
+.message { white-space: pre-wrap; margin: .5rem 0 0; }
