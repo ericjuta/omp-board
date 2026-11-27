@@ -2,16 +2,19 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { homedir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import type { ExecFileException } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join } from 'node:path';
 
 export const actions = [
-  'status', 'channels', 'create', 'read', 'post',
-  'task_create', 'task_list', 'task_claim', 'task_renew', 'task_release', 'task_complete', 'task_fail',
+  'status', 'channels', 'create', 'read', 'post', 'wait',
+  'task_create', 'task_plan', 'task_list', 'task_claim', 'task_renew', 'task_release', 'task_complete', 'task_fail',
   'task_block', 'task_unblock', 'task_reopen', 'task_cancel',
 ] as const;
 export const blockKinds = ['needs_input', 'awaiting_approval'] as const;
 export const taskStates = ['open', 'all', 'waiting', 'ready', 'claimed', 'blocked', 'completed', 'failed', 'canceled'] as const;
+/** One task of a plan. `needs` names earlier or later tasks of the same plan by `key`, or existing tasks by ID. */
+export type PlanTask = { key?: string; text: string; labels?: string[]; needs?: string[] };
 export type BoardInput = {
   action: typeof actions[number];
   channel?: string;
@@ -29,6 +32,7 @@ export type BoardInput = {
   before?: string;
   waitSeconds?: number;
   kind?: typeof blockKinds[number];
+  plan?: PlanTask[];
 };
 export const localURL = 'http://127.0.0.1:4100/api/board';
 
@@ -84,7 +88,9 @@ export function sessionProfile(id: string): string {
 
 const fields = {
   status: [], channels: [], create: ['channel'], read: ['channel', 'after', 'before'], post: ['channel', 'text'],
-  task_create: ['channel', 'text', 'needs', 'labels', 'idempotencyKey'], task_list: ['channel', 'state', 'label', 'after'],
+  wait: ['channel', 'after', 'waitSeconds'],
+  task_create: ['channel', 'text', 'needs', 'labels', 'idempotencyKey'], task_plan: ['channel', 'plan', 'idempotencyKey'],
+  task_list: ['channel', 'state', 'label', 'after'],
   task_claim: ['channel', 'taskId', 'leaseSeconds', 'label', 'waitSeconds'],
   task_renew: ['taskId', 'leaseSeconds'], task_release: ['taskId'], task_complete: ['taskId', 'result'], task_fail: ['taskId', 'reason'],
   task_block: ['taskId', 'reason', 'kind'], task_unblock: ['taskId'], task_reopen: ['taskId'], task_cancel: ['taskId', 'reason'],
@@ -160,12 +166,68 @@ function cursor(flag: '--after' | '--before', value: string | undefined): string
 }
 
 export const maxWaitSeconds = 300;
+export const maxPlanTasks = 20;
+
+function wait(seconds: number | undefined): number | undefined {
+  if (seconds !== undefined && (!Number.isInteger(seconds) || seconds < 1 || seconds > maxWaitSeconds)) {
+    throw new Error(`waitSeconds must be an integer from 1 to ${maxWaitSeconds}.`);
+  }
+  return seconds;
+}
+
+function idempotency(key: string | undefined): string[] {
+  if (key === undefined) return [];
+  if (typeof key !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(key)) {
+    throw new Error('idempotencyKey needs 1–128 letters, digits, dots, colons, dashes or underscores.');
+  }
+  return ['--idempotency-key', key];
+}
+
+/** A plan as vb reads it from stdin. Keys are checked here so a typo fails before anything is written. */
+function planBody(plan: PlanTask[] | undefined): string {
+  const tasks = list(plan, maxPlanTasks, 'plan');
+  const keys = new Set<string>();
+  for (const task of tasks) {
+    if (!task || typeof task !== 'object' || Object.keys(task).some(field => !['key', 'text', 'labels', 'needs'].includes(field))) {
+      throw new Error('Each plan task takes key, text, labels and needs only.');
+    }
+    if (task.key === undefined) continue;
+    if (typeof task.key !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(task.key) || keys.has(task.key)) {
+      throw new Error('A plan key is unique and looks like "review": a lowercase letter, then letters, digits, dashes or underscores.');
+    }
+    keys.add(task.key);
+  }
+  return JSON.stringify(tasks.map(task => ({
+    ...(task.key === undefined ? {} : { key: task.key }),
+    text: boundedText(task.text, 8000, 'plan task text'),
+    noSync: true,
+    ...(task.labels === undefined ? {} : {
+      labels: Object.fromEntries(list(task.labels, 10, 'labels').map(entry => {
+        const pair = label(entry);
+        return [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)];
+      })),
+    }),
+    ...(task.needs === undefined ? {} : {
+      needs: list(task.needs, 20, 'needs').map(need => {
+        if (typeof need === 'string' && keys.has(need)) return { key: need };
+        try { return { id: taskID(need) }; }
+        catch { throw new Error(`needs "${String(need).slice(0, 40)}" is neither a key of this plan nor a numeric task ID.`); }
+      }),
+    }),
+  })));
+}
 
 // At the list position these names are CLI verbs, not channel names. Never let
 // a list action become a write (or `tasks run`), even if a channel has that name.
 const taskVerbs = new Set(['create', 'claim', 'run', 'renew', 'release', 'complete', 'fail', 'block', 'unblock', 'reopen', 'assign', 'needs', 'cancel']);
 
-export function command(input: BoardInput): string[] {
+/** The board prints threads as "#42", so that spelling is a thread ID too; "#name" is still refused. */
+function plainThread(input: BoardInput): BoardInput {
+  return input.channel === undefined ? input : { ...input, channel: input.channel.replace(/^#(?=\d+$)/, '') };
+}
+
+export function command(request: BoardInput): string[] {
+  const input = plainThread(request);
   const { action, channel, text, taskId, state, leaseSeconds, result, reason } = input;
   if (!Object.hasOwn(fields, action)) throw new Error('Unknown board action.');
   const allowed: readonly string[] = fields[action];
@@ -175,14 +237,15 @@ export function command(input: BoardInput): string[] {
   switch (action) {
     case 'task_create':
       boundedText(text, 8000, 'task_create text');
-      if (input.idempotencyKey !== undefined && (typeof input.idempotencyKey !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(input.idempotencyKey))) {
-        throw new Error('idempotencyKey needs 1–128 letters, digits, dots, colons, dashes or underscores.');
-      }
       // `--file -` would mean a batch plan, not the body of a single task.
       return ['--json', 'tasks', 'create', taskChannel(channel), '-', '--no-sync',
         ...list(input.needs, 20, 'needs').flatMap(id => ['--needs', taskID(id)]),
         ...list(input.labels, 10, 'labels').flatMap(entry => ['--label', label(entry)]),
-        ...(input.idempotencyKey === undefined ? [] : ['--idempotency-key', input.idempotencyKey])];
+        ...idempotency(input.idempotencyKey)];
+    case 'task_plan':
+      // Every task of the plan is made, or none: a bad key or need fails the whole write.
+      planBody(input.plan);
+      return ['--json', 'tasks', 'create', taskChannel(channel), '--file', '-', ...idempotency(input.idempotencyKey)];
     case 'task_list': {
       const target = channel === undefined ? [] : [taskChannel(channel)];
       if (target.length && taskVerbs.has(target[0])) throw new Error('This channel name is reserved by vb tasks. Omit channel to list across channels.');
@@ -192,11 +255,8 @@ export function command(input: BoardInput): string[] {
     }
     case 'task_claim': {
       if ((taskId === undefined) === (channel === undefined)) throw new Error('task_claim takes either taskId or channel (claim next), not both.');
-      const { waitSeconds } = input;
+      const waitSeconds = wait(input.waitSeconds);
       if (taskId !== undefined && (input.label !== undefined || waitSeconds !== undefined)) throw new Error('label and waitSeconds apply only when claiming the next ready task in a channel.');
-      if (waitSeconds !== undefined && (!Number.isInteger(waitSeconds) || waitSeconds < 1 || waitSeconds > maxWaitSeconds)) {
-        throw new Error(`waitSeconds must be an integer from 1 to ${maxWaitSeconds}.`);
-      }
       return ['--json', 'tasks', 'claim', ...(taskId === undefined ? ['--ready', taskChannel(channel)] : [taskID(taskId)]), ...lease(leaseSeconds),
         ...(input.label === undefined ? [] : ['--label', label(input.label)]), ...(waitSeconds === undefined ? [] : ['--wait', `${waitSeconds}s`])];
     }
@@ -217,15 +277,22 @@ export function command(input: BoardInput): string[] {
     return action === 'status' ? ['whoami'] : ['channels', '--limit', '50'];
   }
   if (!channel || channel.length > 160 || !/^[a-zA-Z0-9][\w.-]*(\/[a-zA-Z0-9][\w.-]*)*$/.test(channel)) {
-    throw new Error('Expected a channel path such as omp/project, or a numeric thread ID for read/post.');
+    throw new Error('Expected a channel path such as omp/project, or a numeric thread ID for read, post and wait.');
   }
+  const thread = /^\d+$/.test(channel);
   switch (action) {
     case 'create':
       if (/^\d+$/.test(channel)) throw new Error('create requires a named channel.');
       return ['channels', 'create', channel];
     case 'read':
       if (input.after !== undefined && input.before !== undefined) throw new Error('read takes after or before, not both.');
-      return ['read', channel, '--limit', '20', ...cursor('--after', input.after), ...cursor('--before', input.before)];
+      if (thread && input.before !== undefined) throw new Error('before pages a channel’s threads. In a thread, pass after with the ID of the last message you read.');
+      // vb accepts only a member of the thread as its cursor; the thread is read whole and cut here instead, so any ID the board printed works.
+      return thread && cursor('--after', input.after) ? ['--json', 'read', channel]
+        : ['--json', 'read', channel, '--limit', '20', ...cursor('--after', input.after), ...cursor('--before', input.before)];
+    case 'wait':
+      // Without after, vb sees only what arrives from now on: pass the last ID read so nothing posted in between is missed.
+      return ['--json', 'wait', ...(thread ? ['--re', channel] : [channel]), ...cursor('--after', input.after), '--timeout', `${wait(input.waitSeconds) ?? 120}s`];
     case 'post':
       boundedText(text, 8000, 'post text');
       return ['post', channel, '--no-sync', '--file', '-'];
@@ -246,34 +313,195 @@ const taskErrors = {
   no_tasks: 'This board does not support tasks.',
 };
 
-function taskFailureReason(stderr: string): string | undefined {
+function failure(stderr: string): { reason?: string; message?: string } {
   try {
-    const { reason } = JSON.parse(stderr);
-    return typeof reason === 'string' ? reason : undefined;
-  } catch { return undefined; }
+    const { reason, message } = JSON.parse(stderr);
+    return { ...(typeof reason === 'string' ? { reason } : {}), ...(typeof message === 'string' ? { message } : {}) };
+  } catch { return {}; }
 }
 
 const outputLimit = 16_000;
 
-function compactTaskOutput(action: BoardInput['action'], output: string): string {
-  // Tasks are JSON. Do not cut through the JSON or lose the lease receipt at
-  // the end of a large task body. Omit peer content and keep the state and IDs.
-  type Root = { id: string; task: { state: string } };
-  const root = (message: Root) => ({ id: message.id, task: { state: message.task.state } });
-  if (action === 'task_list') {
-    const page: { tasks: { message: Root }[]; cursor: string } = JSON.parse(output);
-    return JSON.stringify({ tasks: page.tasks.map(({ message }) => ({ message: root(message) })), cursor: page.cursor, truncated: true });
+type Wire = {
+  id: string;
+  text: string;
+  channel?: string;
+  createdAt?: string;
+  deleted?: boolean;
+  labels?: Record<string, string> | null;
+  author?: { name?: string | null; via?: { name?: string | null } | null } | null;
+  task?: {
+    state: string;
+    needs?: string[] | null;
+    result?: string | null;
+    reason?: string | null;
+    blocked?: { kind?: string | null; reason?: string | null } | null;
+    claim?: { actor?: string | null; until?: string | null } | null;
+  } | null;
+};
+
+function wire(value: unknown): Wire {
+  if (!value || typeof value !== 'object' || !('id' in value) || typeof value.id !== 'string' || !('text' in value) || typeof value.text !== 'string') {
+    throw new Error('Not a board message.');
   }
-  const receipt: { task: Root; outcome?: string; claim?: { epoch: number; until: string } } = JSON.parse(output);
-  const claim = receipt.claim && { epoch: receipt.claim.epoch, until: receipt.claim.until };
-  return JSON.stringify({ task: root(receipt.task), outcome: receipt.outcome, claim, truncated: true });
+  return value as Wire;
 }
 
-export async function runBoard(input: BoardInput, sessionId: string, signal?: AbortSignal, parentEnv = process.env): Promise<string> {
+function stamp(iso: string | null | undefined): string {
+  const time = Date.parse(iso ?? '');
+  return Number.isNaN(time) ? 'unknown time' : `${new Date(time).toISOString().slice(0, 16)}Z`;
+}
+
+/** Routing labels only: `board.*` labels repeat the task state. */
+function routing(message: Wire): string[] {
+  return Object.entries(message.labels ?? {}).filter(([key]) => !key.startsWith('board.')).map(([key, value]) => `${key}=${value}`);
+}
+
+/** A task as the model needs it: IDs, state and what it waits for, without the board's bookkeeping. */
+function brief(message: Wire, textLimit: number) {
+  const { task } = message;
+  const labels = routing(message);
+  return {
+    id: message.id,
+    ...(task ? { state: task.state } : {}),
+    ...(textLimit ? { text: message.text.slice(0, textLimit) } : {}),
+    ...(textLimit && message.text.length > textLimit ? { clipped: true } : {}),
+    ...(textLimit && labels.length ? { labels } : {}),
+    ...(task?.needs?.length ? { needs: task.needs } : {}),
+    ...(task?.claim?.until ? { holder: task.claim.actor?.split('+').at(-1), until: task.claim.until } : {}),
+    ...(task?.blocked ? { hold: { kind: task.blocked.kind, reason: task.blocked.reason } } : {}),
+    ...(task?.result ? { result: task.result } : {}),
+    ...(task?.reason ? { reason: task.reason } : {}),
+  };
+}
+
+/** JSON with one field per line and plain lists inline: compact to read, and no line long enough for a host to clip. */
+function lines(value: unknown, indent = ''): string {
+  if (!value || typeof value !== 'object' || Array.isArray(value) && value.every(item => typeof item !== 'object')) return JSON.stringify(value);
+  const inner = `${indent} `;
+  const entries = Array.isArray(value)
+    ? value.map(item => lines(item, inner))
+    : Object.entries(value).filter(([, item]) => item !== undefined).map(([key, item]) => `${JSON.stringify(key)}: ${lines(item, inner)}`);
+  const [open, close] = Array.isArray(value) ? '[]' : '{}';
+  return `${open}\n${entries.map(entry => inner + entry).join(',\n')}\n${indent}${close}`;
+}
+
+function taskOutput(input: BoardInput, output: string): string {
+  const parsed: { tasks?: unknown[]; cursor?: string; task?: unknown; outcome?: string; claim?: { until?: string } } = JSON.parse(output);
+  if (input.action === 'task_plan') {
+    return lines({ tasks: (parsed.tasks ?? []).map((entry, index) => ({ key: input.plan?.[index]?.key, ...brief(wire(entry), 0) })) });
+  }
+  if (input.action === 'task_list') {
+    const rows = (parsed.tasks ?? []).map(entry => entry as { message: unknown; replies?: number });
+    // Whole rows always: shorten every text before dropping any task from the page.
+    for (const textLimit of [300, 60, 0]) {
+      const page = lines({
+        tasks: rows.map(({ message, replies }) => ({ ...brief(wire(message), textLimit), ...(replies ? { replies } : {}) })),
+        cursor: parsed.cursor,
+      });
+      if (page.length <= outputLimit || !textLimit) return page;
+    }
+  }
+  return lines({
+    task: brief(wire(parsed.task), 600),
+    ...(parsed.outcome ? { outcome: parsed.outcome } : {}),
+    ...(parsed.claim?.until ? { claim: { until: parsed.claim.until } } : {}),
+  });
+}
+
+function heading(message: Wire): string {
+  const { author, task } = message;
+  const who = author?.name ? `${author.name}${author.via?.name ? ` via ${author.via.name}` : ''}` : 'unknown author';
+  const labels = routing(message);
+  const state = !task ? '' :
+    task.state === 'claimed' && task.claim?.until ? `claimed by ${task.claim.actor?.split('+').at(-1)} until ${stamp(task.claim.until)}` :
+    task.state === 'waiting' && task.needs?.length ? `waiting on ${task.needs.map(id => `#${id}`).join(' ')}` :
+    task.state === 'blocked' ? `blocked (${task.blocked?.kind ?? 'hold'}): ${task.blocked?.reason ?? ''}` :
+    task.result || task.reason ? `${task.state}: ${task.result || task.reason}` : task.state;
+  return [`#${message.id}  ${who} · ${stamp(message.createdAt)}`, labels.length ? `[${labels.join(' ')}]` : '', state ? `task ${state}` : ''].filter(Boolean).join('  ');
+}
+
+/** Break a long line at spaces: hosts that clip long output lines then still show all of it. */
+function wrap(line: string): string[] {
+  const parts: string[] = [];
+  let rest = line;
+  while (rest.length > 600) {
+    const cut = rest.lastIndexOf(' ', 600);
+    if (cut < 300) break;
+    parts.push(rest.slice(0, cut));
+    rest = rest.slice(cut + 1);
+  }
+  return [...parts, rest];
+}
+
+/** One message, whole. Only `textLimit` shortens it, and then it says so. */
+function block(message: Wire, lead: string, indent: string, textLimit = Infinity): string {
+  const text = message.deleted ? '[deleted]' : message.text;
+  const shown = text.length > textLimit ? `${text.slice(0, textLimit)}\n[clipped: ${text.length - textLimit} more characters]` : text;
+  return `${lead}${heading(message)}\n${shown.split('\n').flatMap(wrap).map(line => indent + line).join('\n')}`;
+}
+
+function threadOutput(input: BoardInput, output: string): string {
+  const page: { message: unknown; replies: unknown[] } = JSON.parse(output);
+  const root = wire(page.message);
+  // IDs are positions in the board's log, so "after" is a plain comparison, whichever thread the ID came from.
+  const after = input.after === undefined ? undefined : BigInt(input.after.split('.')[0]);
+  const replies = page.replies.map(wire).filter(reply => after === undefined || BigInt(reply.id) > after);
+  const blocks = replies.map(reply => block(reply, '  ↳ ', '    '));
+  const budget = outputLimit - 600;
+  const size = (parts: string[]) => parts.reduce((total, part) => total + part.length + 1, 0);
+  const next = (last: string) => `last #${last}. For what comes next: wait or read "${root.id}" with after="${last}".`;
+  if (input.after !== undefined) {
+    // A page forward from a cursor: oldest first, and never a cut reply.
+    let shown = 0;
+    while (shown < blocks.length && size(blocks.slice(0, shown + 1)) <= budget) shown++;
+    if (!blocks.length) return `${heading(root)}\nNo replies after #${input.after}.\n${next(input.after)}`;
+    const last = replies[shown - 1].id;
+    return [`${heading(root)}  (replies after #${input.after})`, ...blocks.slice(0, shown),
+      shown < blocks.length ? `${blocks.length - shown} more replies: read "${root.id}" with after="${last}".` : next(last)].join('\n');
+  }
+  const whole = block(root, '', '      ');
+  const last = replies.at(-1)?.id ?? root.id;
+  if (size([whole, ...blocks]) <= budget) return [whole, ...blocks, next(last)].join('\n');
+  // Too long for one result: the newest replies matter most, so keep those whole and page the rest.
+  const start = block(root, '', '      ', 1500);
+  let from = blocks.length;
+  while (from > 0 && size([start, ...blocks.slice(from - 1)]) <= budget) from--;
+  return [start, `… ${from} earlier replies not shown: read "${root.id}" with after="${root.id}" to page from the first.`,
+    ...blocks.slice(from), next(last)].join('\n');
+}
+
+function channelOutput(input: BoardInput, output: string): string {
+  const page: { threads: { message: unknown; replies?: number; last?: unknown }[]; cursor?: string; older?: string | null } = JSON.parse(output);
+  // Every thread of the page stays: a long root is shortened, never a thread dropped, so the cursors stay exact.
+  const rootLimit = Math.max(200, Math.floor((outputLimit - 2000) / Math.max(page.threads.length, 1)) - 500);
+  const threads = page.threads.map(({ message, replies, last }) => {
+    const latest = last ? wire(last) : undefined;
+    const tail = latest
+      ? `${replies} ${replies === 1 ? 'reply' : 'replies'} · last ${heading(latest)}: ${latest.text.slice(0, 200).replace(/\s+/g, ' ')}${latest.text.length > 200 ? '…' : ''}`
+      : 'no replies';
+    return `${block(wire(message), '', '      ', rootLimit)}\n      ${tail}`;
+  });
+  return [
+    threads.length ? threads.join('\n\n') : `No threads in ${input.channel}${input.after === undefined ? '' : ` after ${input.after}`}.`,
+    '',
+    ...(page.older ? [`Older threads: read "${input.channel}" with before="${page.older}".`] : []),
+    `cursor ${page.cursor}: read "${input.channel}" with after="${page.cursor}" for what is new. Read a thread by its ID for every reply.`,
+  ].join('\n');
+}
+
+function waitOutput(input: BoardInput, output: string): string {
+  const { event }: { event: { type?: string; message?: unknown } } = JSON.parse(output);
+  if (!event.message) return `Event ${event.type ?? 'unknown'} in ${input.channel}. Read it for the current state.`;
+  const message = wire(event.message);
+  return `${block(message, '', '    ')}\nRead "${input.channel}" with after="${message.id}" for anything later.`;
+}
+
+export async function runBoard(request: BoardInput, sessionId: string, signal?: AbortSignal, parentEnv = process.env): Promise<string> {
   signal?.throwIfAborted();
+  const input = plainThread(request);
   const invocation = command(input);
   const { url, source } = destination(parentEnv);
-  const args = ['--url', url, '--as', sessionProfile(sessionId), ...invocation];
   const cli = join(dirname(createRequire(import.meta.url).resolve('@vercel/board/package.json')), 'dist/cli.mjs');
   // OMP itself may be a compiled Bun executable, not Node. Use Node on PATH.
   // Keep provider credentials, unrelated BOARD_ settings and project cwd out of vb.
@@ -283,31 +511,42 @@ export async function runBoard(input: BoardInput, sessionId: string, signal?: Ab
   for (const key of ['PATH', 'HOME', 'USER', 'TMPDIR', 'NODE_EXTRA_CA_CERTS']) {
     if (parentEnv[key]) env[key] = parentEnv[key];
   }
-  const task = input.action.startsWith('task_');
-  const retry = task && input.action !== 'task_list' ? ' Check task state before retrying.' : input.action === 'post' ? ' Read the thread before retrying.' : '';
-  return new Promise((resolve, reject) => {
-    const timeout = 15_000 + (input.waitSeconds ?? 0) * 1000;
-    const child = execFile('node', [cli, ...args], { env, cwd: dirname(cli), signal, timeout, maxBuffer: 512 * 1024 }, (error, stdout, stderr) => {
-      if (signal?.aborted) return reject(new Error(`Board call cancelled.${retry}`));
-      if (error) {
-        const code = task && typeof error.code === 'number' ? taskFailureReason(stderr) : undefined;
-        // A wait that ran out is the same answer as an empty queue: no claim was made.
-        if (input.action === 'task_claim' && input.channel !== undefined && (code === 'nothing_ready' || code === 'timeout' && input.waitSeconds !== undefined)) {
-          return resolve('{"outcome":"nothing_ready"}');
-        }
-        const reason = error.code === 'ENOENT' ? 'Node not found on PATH.' : error.killed ? 'Call timed out.' : error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'Result too large.' :
-          code && Object.hasOwn(taskErrors, code) ? `${code}: ${taskErrors[code as keyof typeof taskErrors]}` :
-          task ? undefined : stderr.trim().split('\n')[0]?.slice(0, 300);
-        return reject(new Error(`Board ${input.action} at ${url} failed. ${reason || 'Check the service and its access settings.'}${retry}`));
-      }
-      const output = (input.action === 'status' ? `${url} (${source})\n` : '') + stdout.trim();
-      if (output.length <= outputLimit) return resolve(output || '(empty)');
-      if (!task) return resolve(output.slice(0, outputLimit) + '\n[output truncated]');
-      try { resolve(compactTaskOutput(input.action, output)); }
-      catch { reject(new Error(`Board ${input.action} at ${url} returned an unreadable result.${retry}`)); }
-    });
+  const vb = (args: string[], stdin: string | undefined, timeout: number) => {
+    const { promise, resolve } = Promise.withResolvers<{ error: ExecFileException | null; stdout: string; stderr: string }>();
+    const child = execFile('node', [cli, '--url', url, '--as', sessionProfile(sessionId), ...args],
+      { env, cwd: dirname(cli), signal, timeout, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
     // Even a CLI which exits before consuming stdin must not raise an uncaught EPIPE.
     child.stdin?.on('error', () => {});
-    child.stdin?.end(input.text);
-  });
+    child.stdin?.end(stdin);
+    return promise;
+  };
+  const task = input.action.startsWith('task_');
+  const retry = task && input.action !== 'task_list' ? ' Check task state before retrying.' : input.action === 'post' ? ' Read the thread before retrying.' : '';
+  const { error, stdout, stderr } = await vb(invocation, input.action === 'task_plan' ? planBody(input.plan) : input.text, 15_000 + (input.waitSeconds ?? (input.action === 'wait' ? 120 : 0)) * 1000);
+  if (signal?.aborted) throw new Error(`Board call cancelled.${retry}`);
+  if (error) {
+    const { reason: code, message } = typeof error.code === 'number' ? failure(stderr) : {};
+    if (input.action === 'wait' && code === 'timeout') return '{"outcome":"nothing_new"}';
+    // A wait that ran out is the same answer as an empty queue: no claim was made.
+    if (input.action === 'task_claim' && input.channel !== undefined && (code === 'nothing_ready' || code === 'timeout' && input.waitSeconds !== undefined)) {
+      // Say what the queue holds instead, so the caller can tell "someone else has it" from "nothing will ever come".
+      const open = await vb(['--json', 'tasks', input.channel, '--state', 'open', '--limit', '10', ...(input.label === undefined ? [] : ['--label', input.label])], undefined, 10_000);
+      try {
+        const page: { tasks: { message: unknown }[] } = JSON.parse(open.stdout);
+        return lines({ outcome: 'nothing_ready', open: page.tasks.map(({ message }) => brief(wire(message), 80)) });
+      } catch { return '{"outcome":"nothing_ready"}'; }
+    }
+    const reason = error.code === 'ENOENT' ? 'Node not found on PATH.' : error.killed ? 'Call timed out.' : error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'Result too large.' :
+      code && Object.hasOwn(taskErrors, code) ? `${code}: ${taskErrors[code as keyof typeof taskErrors]}` :
+      task ? undefined : (message ?? stderr.trim().split('\n')[0])?.slice(0, 300);
+    throw new Error(`Board ${input.action} at ${url} failed. ${reason || 'Check the service and its access settings.'}${retry}`);
+  }
+  const output = stdout.trim();
+  try {
+    if (task) return taskOutput(input, output);
+    if (input.action === 'wait') return waitOutput(input, output);
+    if (input.action === 'read') return /^\d+$/.test(input.channel ?? '') ? threadOutput(input, output) : channelOutput(input, output);
+  } catch { throw new Error(`Board ${input.action} at ${url} returned an unreadable result.${retry}`); }
+  const text = (input.action === 'status' ? `${url} (${source})\n` : '') + output;
+  return text.length <= outputLimit ? text || '(empty)' : `${text.slice(0, outputLimit)}\n[output truncated]`;
 }

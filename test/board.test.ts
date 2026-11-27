@@ -47,11 +47,35 @@ test('profile is stable per session, does not reveal the session id, and differs
 });
 
 test('reads are bounded, posts are stdin-only and explicitly disable upstream sync', () => {
-  assert.deepEqual(command({ action:'read', channel:'omp/p' }), ['read', 'omp/p', '--limit', '20']);
+  assert.deepEqual(command({ action:'read', channel:'omp/p' }), ['--json', 'read', 'omp/p', '--limit', '20']);
   assert.deepEqual(command({ action:'post', channel:'42', text:'--attach /some/file\n literal text' }), ['post','42','--no-sync','--file','-']);
-  assert.deepEqual(command({ action:'read', channel:'omp/p', after:'1042' }), ['read', 'omp/p', '--limit', '20', '--after', '1042']);
-  assert.deepEqual(command({ action:'read', channel:'omp/p', before:'1031.1024' }), ['read', 'omp/p', '--limit', '20', '--before', '1031.1024']);
+  assert.deepEqual(command({ action:'read', channel:'omp/p', after:'1042' }), ['--json', 'read', 'omp/p', '--limit', '20', '--after', '1042']);
+  assert.deepEqual(command({ action:'read', channel:'omp/p', before:'1031.1024' }), ['--json', 'read', 'omp/p', '--limit', '20', '--before', '1031.1024']);
+  assert.deepEqual(command({ action:'read', channel:'42', after:'57' }), ['--json', 'read', '42']);
+  assert.throws(() => command({ action:'read', channel:'42', after:'--help' }));
+  assert.deepEqual(command({ action:'post', channel:'#42', text:'reply' }), ['post', '42', '--no-sync', '--file', '-'], 'the board prints threads as #42, so that spelling replies in the thread');
+  assert.throws(() => command({ action:'post', channel:'#general', text:'x' }));
   for (const page of [{ after:'--help' }, { before:'1.2.3' }, { after:'1', before:'2' }]) assert.throws(() => command({ action:'read', channel:'omp/p', ...page }));
+  assert.throws(() => command({ action:'read', channel:'42', before:'31.24' }), /after/);
+});
+
+test('wait is bounded and waits in a thread or a channel, never on a flag', () => {
+  assert.deepEqual(command({ action:'wait', channel:'42', after:'57', waitSeconds: 300 }), ['--json', 'wait', '--re', '42', '--after', '57', '--timeout', '300s']);
+  assert.deepEqual(command({ action:'wait', channel:'omp/p' }), ['--json', 'wait', 'omp/p', '--timeout', '120s']);
+  for (const input of [{}, { channel:'--mentions' }, { channel:'42', waitSeconds: 301 }, { channel:'42', waitSeconds: 0 }, { channel:'42', after:'--by' }, { channel:'42', text:'x' }]) {
+    assert.throws(() => command({ action:'wait', ...input } as BoardInput));
+  }
+});
+
+test('a plan is one write whose needs name its own keys or existing tasks; a bad key fails before any write', () => {
+  assert.deepEqual(command({ action:'task_plan', channel:'omp/test', idempotencyKey:'goal:7', plan: [{ key:'fix', text:'Fix' }, { text:'Review', needs:['fix', '#12'], labels:['step=review'] }] }),
+    ['--json', 'tasks', 'create', 'omp/test', '--file', '-', '--idempotency-key', 'goal:7']);
+  for (const plan of [
+    [], [{ text:'' }], [{ key:'Fix', text:'x' }], [{ key:'a', text:'x' }, { key:'a', text:'y' }], [{ text:'x', needs:['nokey'] }],
+    [{ text:'x', needs:['--claim'] }], [{ text:'x', labels:['board.task=completed'] }], [{ text:'x', for:'me' }], Array.from({ length: 21 }, () => ({ text:'x' })),
+  ]) assert.throws(() => command({ action:'task_plan', channel:'omp/test', plan } as BoardInput));
+  assert.throws(() => command({ action:'task_plan', channel:'42', plan: [{ text:'x' }] }));
+  assert.throws(() => command({ action:'task_plan', channel:'omp/test', plan: [{ text:'x' }], text:'x' }));
 });
 
 test('a checkout maps to one owner/repo channel whatever the remote spelling; an unusable remote or channel never becomes a prompt', () => {
@@ -126,7 +150,7 @@ test('invalid task combinations and injection-shaped inputs fail validation', ()
   }
 });
 
-test('two sessions race for one real vb lease; only the current holder can renew or settle it', { timeout: 45_000 }, async t => {
+test('two sessions race for one real vb lease; only the current holder can renew or settle it', { timeout: 90_000 }, async t => {
   const home = mkdtempSync(join(tmpdir(), 'omp-board-race-'));
   const cli = join(dirname(createRequire(import.meta.url).resolve('@vercel/board/package.json')), 'dist/cli.mjs');
   // No real board URL, token, project, or user config is inherited. The port
@@ -175,9 +199,9 @@ test('two sessions race for one real vb lease; only the current holder can renew
   const taskId: string = created.task.id;
   assert.match(taskId, /^[1-9]\d*$/);
   assert.equal(created.task.text, text);
-  assert.equal(created.task.task.state, 'ready');
+  assert.equal(created.task.state, 'ready');
   const ready = JSON.parse(await call(b, { action: 'task_list', channel, state: 'ready' }));
-  assert.deepEqual(ready.tasks.map((row: { message: { id: string } }) => row.message.id), [taskId]);
+  assert.deepEqual(ready.tasks, [{ id: taskId, state: 'ready', text }], 'a listed task is its id, state and text, without board bookkeeping');
 
   const race = await Promise.all([a, b].map(async id => ({
     id, response: JSON.parse(await call(id, { action: 'task_claim', channel, leaseSeconds: 60 })),
@@ -186,12 +210,12 @@ test('two sessions race for one real vb lease; only the current holder can renew
   assert.equal(wins.length, 1, 'exactly one session must receive a claim');
   const [{ id: winner, response: first }] = wins;
   const loser = winner === a ? b : a;
-  assert.deepEqual(race.find(({ id }) => id === loser)?.response, { outcome: 'nothing_ready' });
+  const lost = race.find(({ id }) => id === loser)?.response;
+  assert.equal(lost.outcome, 'nothing_ready');
   assert.equal(first.task.id, taskId);
-  assert.equal(first.task.task.state, 'claimed');
-  assert(first.task.task.claim.actor.endsWith(`+${sessionProfile(winner)}`));
-  assert.deepEqual(Object.keys(first.claim).sort(), ['epoch', 'until']);
-  assert.deepEqual(Object.keys(first.task.task.claim).sort(), ['actor', 'until']);
+  assert.equal(first.task.state, 'claimed');
+  assert.equal(first.task.holder, sessionProfile(winner));
+  assert.deepEqual(Object.keys(first.claim), ['until']);
   await assert.rejects(call(loser, { action: 'task_claim', taskId }), /task_claimed/);
 
   const forbidden: BoardInput[] = [
@@ -201,56 +225,58 @@ test('two sessions race for one real vb lease; only the current holder can renew
   for (const action of forbidden) await assert.rejects(call(loser, action), /claim_not_held/);
 
   const renewed = JSON.parse(await call(winner, { action: 'task_renew', taskId, leaseSeconds: 120 }));
-  assert.equal(renewed.claim.epoch, first.claim.epoch);
   assert(Date.parse(renewed.claim.until) > Date.parse(first.claim.until));
   const released = JSON.parse(await call(winner, { action: 'task_release', taskId }));
-  assert.equal(released.task.task.state, 'ready');
+  assert.equal(released.task.state, 'ready');
 
   const next = JSON.parse(await call(loser, { action: 'task_claim', taskId: `#${taskId}` }));
-  assert(next.claim.epoch > first.claim.epoch);
-  assert(next.task.task.claim.actor.endsWith(`+${sessionProfile(loser)}`));
+  assert.equal(next.task.holder, sessionProfile(loser));
   await assert.rejects(call(winner, { action: 'task_complete', taskId }), /claim_not_held/);
   const completed = JSON.parse(await call(loser, { action: 'task_complete', taskId, result: '--help' }));
-  assert.equal(completed.task.task.state, 'completed');
-  assert.equal(completed.task.task.result, '--help');
+  assert.equal(completed.task.state, 'completed');
+  assert.equal(completed.task.result, '--help');
   await assert.rejects(call(loser, { action: 'task_release', taskId }), /claim_not_held/);
 
   const another = JSON.parse(await call(a, { action: 'task_create', channel, text: 'Task that fails' }));
   await call(b, { action: 'task_claim', taskId: another.task.id });
   const failed = JSON.parse(await call(b, { action: 'task_fail', taskId: another.task.id, reason: '--json' }));
-  assert.equal(failed.task.task.state, 'failed');
-  assert.equal(failed.task.task.reason, '--json');
+  assert.equal(failed.task.state, 'failed');
+  assert.equal(failed.task.reason, '--json');
   const open = JSON.parse(await call(a, { action: 'task_list', channel }));
   assert.deepEqual(open.tasks, []);
 
   // Dependencies, routing labels, holds for a person and owner actions. Profiles
   // of one local user share task ownership, so either session may lift a hold.
   const states = async (state: BoardInput['state'], label?: string) =>
-    JSON.parse(await call(a, { action: 'task_list', channel, state, label })).tasks.map((row: { message: { id: string } }) => row.message.id);
+    JSON.parse(await call(a, { action: 'task_list', channel, state, label })).tasks.map((row: { id: string }) => row.id);
   const prerequisite = { action: 'task_create', channel, text: 'Prerequisite', labels: ['step=fix'], idempotencyKey: 'race:pre' } as const;
   const pre: string = JSON.parse(await call(a, prerequisite)).task.id;
   assert.equal(JSON.parse(await call(a, prerequisite)).task.id, pre, 'a session retrying with the same idempotency key must not make a second task');
   const dependent = JSON.parse(await call(a, { action: 'task_create', channel, text: 'Dependent', needs: [pre], labels: ['step=review'] }));
   const dep: string = dependent.task.id;
-  assert.equal(dependent.task.task.state, 'waiting');
+  assert.equal(dependent.task.state, 'waiting');
   await assert.rejects(call(b, { action: 'task_claim', taskId: dep }), /task_waiting/);
-  assert.deepEqual(JSON.parse(await call(b, { action: 'task_claim', channel, label: 'step=review', waitSeconds: 1 })), { outcome: 'nothing_ready' });
+  assert.deepEqual(JSON.parse(await call(b, { action: 'task_claim', channel, label: 'step=review', waitSeconds: 1 })),
+    { outcome: 'nothing_ready', open: [{ id: dep, state: 'waiting', text: 'Dependent', labels: ['step=review'], needs: [pre] }] },
+    'an empty claim says what is open instead and what it waits for');
   assert.deepEqual(await states('ready', 'step=fix'), [pre]);
   assert.equal(JSON.parse(await call(b, { action: 'task_claim', channel, label: 'step=fix' })).task.id, pre);
   const held = JSON.parse(await call(b, { action: 'task_block', taskId: pre, reason: '--help', kind: 'needs_input' }));
-  assert.equal(held.task.task.state, 'blocked');
-  assert.deepEqual(JSON.parse(await call(a, { action: 'task_claim', channel })), { outcome: 'nothing_ready' }, 'a blocked task and its dependent are not claimable');
+  assert.deepEqual(held.task.hold, { kind: 'needs_input', reason: '--help' });
+  const stuck = JSON.parse(await call(a, { action: 'task_claim', channel }));
+  assert.equal(stuck.outcome, 'nothing_ready', 'a blocked task and its dependent are not claimable');
+  assert.deepEqual(stuck.open.map((row: { id: string; state: string }) => [row.id, row.state]), [[pre, 'blocked'], [dep, 'waiting']]);
   await assert.rejects(call(b, { action: 'task_renew', taskId: pre }), /claim_not_held/);
-  assert.equal(JSON.parse(await call(a, { action: 'task_unblock', taskId: pre })).task.task.state, 'ready');
+  assert.equal(JSON.parse(await call(a, { action: 'task_unblock', taskId: pre })).task.state, 'ready');
   await call(b, { action: 'task_claim', taskId: pre });
   await call(b, { action: 'task_fail', taskId: pre, reason: 'first attempt' });
   assert.deepEqual(await states('ready'), [], 'a failed prerequisite keeps its dependent waiting');
-  assert.equal(JSON.parse(await call(a, { action: 'task_reopen', taskId: pre })).task.task.state, 'ready');
+  assert.equal(JSON.parse(await call(a, { action: 'task_reopen', taskId: pre })).task.state, 'ready');
   await call(b, { action: 'task_claim', taskId: pre });
   await call(b, { action: 'task_complete', taskId: pre });
   assert.deepEqual(await states('ready'), [dep], 'completing the prerequisite readies its dependent');
   const canceled = JSON.parse(await call(a, { action: 'task_cancel', taskId: dep, reason: '--why' }));
-  assert.equal(canceled.task.task.state, 'canceled');
+  assert.equal(canceled.task.state, 'canceled');
   assert.deepEqual(await states('open'), []);
 
   // A cursor from one read returns only what was written after it.
@@ -260,19 +286,55 @@ test('two sessions race for one real vb lease; only the current holder can renew
   const newer = await call(b, { action: 'read', channel, after: seen });
   assert(newer.includes('Written after the cursor') && !newer.includes('Prerequisite'));
 
-  // JSON escaping can make an otherwise valid body exceed the tool's output
-  // limit. A compact result must still identify which task was claimed, until when.
+  // A body at the size limit, which JSON escaping doubles, still yields a result
+  // that parses and says which task was claimed and until when.
   const large = JSON.parse(await call(a, { action: 'task_create', channel, text: '\\'.repeat(8000) }));
-  assert.equal(large.truncated, true);
+  assert.equal(large.task.clipped, true);
   const page = JSON.parse(await call(b, { action: 'task_list', channel }));
-  assert.equal(page.truncated, true);
-  assert.equal(page.tasks[0].message.id, large.task.id);
+  assert.equal(page.tasks[0].id, large.task.id);
   const claim = JSON.parse(await call(b, { action: 'task_claim', channel }));
-  assert.equal(claim.truncated, true);
   assert.equal(claim.task.id, large.task.id);
-  assert.equal(claim.task.task.state, 'claimed');
+  assert.equal(claim.task.state, 'claimed');
   assert(Date.parse(claim.claim.until) > Date.now());
   await call(b, { action: 'task_complete', taskId: large.task.id });
+
+  // A plan makes its whole graph at once: keys become IDs, and a dependent waits on its sibling.
+  const planned = JSON.parse(await call(a, { action: 'task_plan', channel, idempotencyKey: 'race:plan', plan: [
+    { key: 'position', text: 'State a position', labels: ['goal=1'] },
+    { key: 'review', text: 'Review the position', needs: ['position'] },
+    { text: 'Vote', needs: ['review', pre] },
+  ] })).tasks;
+  assert.deepEqual(planned.map((row: { key?: string; state: string }) => [row.key, row.state]), [['position', 'ready'], ['review', 'waiting'], [undefined, 'waiting']]);
+  assert.deepEqual(planned[1].needs, [planned[0].id]);
+  assert.deepEqual(planned[2].needs.toSorted(), [planned[1].id, pre].toSorted());
+  await assert.rejects(call(a, { action: 'task_plan', channel, plan: [{ text: 'Orphan', needs: ['999999'] }] }));
+  assert.equal((await states('all', 'goal=1')).length, 1, 'a refused plan and a replayed key add nothing');
+
+  // A long thread: every reply shown is whole, the newest are kept, and paging from the root reaches the first.
+  const root = (await call(a, { action: 'post', channel, text: 'Thread root' })).trim();
+  const replies: string[] = [];
+  for (let index = 0; index < 4; index++) replies.push((await call(index % 2 ? a : b, { action: 'post', channel: root, text: `reply-${index} ${'word '.repeat(1400)}end-${index}` })).trim());
+  const latest = await call(b, { action: 'read', channel: root });
+  assert(latest.includes('end-3') && latest.includes('reply-3') && !latest.includes('reply-0'), 'the newest reply is whole and the oldest is paged out');
+  assert(!latest.includes('[output truncated]'));
+  assert.match(latest, new RegExp(`after="${root}" to page from the first`));
+  assert(latest.trimEnd().endsWith(`after="${replies[3]}".`), 'the result ends with where to continue');
+  const oldest = await call(b, { action: 'read', channel: `#${root}`, after: root });
+  assert(oldest.includes('reply-0') && oldest.includes('end-0'));
+  const more = oldest.match(/more replies: read "\d+" with after="(\d+)"/)?.[1];
+  assert(more && replies.includes(more), 'a forward page ends on a whole reply and names it as the next cursor');
+  assert(latest.split('\n').every(line => line.length <= 700), 'long paragraphs are wrapped, not left for the host to clip');
+
+  // Any ID the board printed pages a thread, not only one of its own messages.
+  assert.match(await call(a, { action: 'read', channel: root, after: pre }), /reply-0/);
+  assert.match(await call(a, { action: 'read', channel: root, after: String(Number(replies[3]) + 1000) }), /No replies after/);
+
+  // wait returns the next reply another session posts, and says so when none comes.
+  assert.equal(await call(a, { action: 'wait', channel: root, after: replies[3], waitSeconds: 1 }), '{"outcome":"nothing_new"}');
+  const waiting = call(a, { action: 'wait', channel: root, after: replies[3], waitSeconds: 20 });
+  const answer = (await call(b, { action: 'post', channel: root, text: 'The answer you waited for' })).trim();
+  const woke = await waiting;
+  assert(woke.includes('The answer you waited for') && woke.includes(`after="${answer}"`));
 });
 
 test('release version matches both root lockfile entries', () => {

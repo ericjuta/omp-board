@@ -42,7 +42,7 @@ try {
     reportSendError: (action, error) => runtimeErrors.push({ action, error }),
     reportRuntimeError: error => runtimeErrors.push(error),
   });
-  for (const name of ['omp-board', 'board', 'configure-factory-board', 'build-a-ui', 'tern-board-agency']) {
+  for (const name of ['omp-board', 'board', 'board-consensus', 'configure-factory-board', 'build-a-ui', 'tern-board-agency']) {
     const skill = session.skills.find(s => s.name === name);
     assert(skill, `OMP did not discover the linked ${name} skill`);
     assert.equal(skill.source, 'omp-plugins:user');
@@ -99,7 +99,7 @@ try {
     assert.match(thread, /^[1-9]\d*$/, 'expected a new thread ID');
     // Pass only addressing metadata, not messages or credentials, to the second host.
     const review = JSON.parse(await call({ action: 'task_create', channel, text: 'OMP smoke task', labels: ['step=review'] }));
-    assert.equal(review.task.task.state, 'ready');
+    assert.equal(review.task.state, 'ready');
     writeFileSync(handoff, JSON.stringify({ thread, writerIdentity: identity, taskId: review.task.id }));
   } else {
     const { thread, writerIdentity, taskId } = JSON.parse(readFileSync(handoff, 'utf8'));
@@ -114,9 +114,9 @@ try {
     // The reader is given the queue, not the task ID: it finds and leases the work itself.
     const claimed = JSON.parse(await call({ action: 'task_claim', channel, label: 'step=review', waitSeconds: 2 }));
     assert.equal(claimed.task.id, taskId, 'reader should lease the writer\'s ready task');
-    assert(claimed.task.task.claim.actor.endsWith(`+${identity}`), 'lease should belong to the reader');
+    assert.equal(claimed.task.holder, identity, 'lease should belong to the reader');
     const done = JSON.parse(await call({ action: 'task_complete', taskId, result: 'smoke verified' }));
-    assert.equal(done.task.task.state, 'completed');
+    assert.equal(done.task.state, 'completed');
   }
   console.log(`smoke: ${role} discovered the board skill and executed the board tool`);
 } finally {
