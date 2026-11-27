@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { get as httpGet } from 'node:http';
-import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { runInNewContext } from 'node:vm';
 import { boardReader, viewerServer } from './server.mjs';
 import { parseServeConfig } from './serve-socket.mjs';
 
@@ -141,57 +140,6 @@ test('Tailscale Serve configuration requires the exact HTTPS authority, valid po
   assert.throws(() => parseServeConfig({ ...env, VIEWER_LOGIN: '' }), /VIEWER_LOGIN/);
 });
 
-test('browser logic groups tasks, renders text literally and keeps the last read on outage', async () => {
-  const elements = new Map();
-  const node = () => ({ textContent: '', append(...children) { this.children = children; },
-    replaceChildren(...children) { this.children = children; } });
-  const get = id => {
-    if (!elements.has(id)) elements.set(id, node());
-    return elements.get(id);
-  };
-  const timers = [];
-  const markup = '<img src=x onerror=alert(1)>';
-  const entry = { id: '12', replyTo: '11', text: markup, state: '', at: '', author: '' };
-  const snapshot = { channel: 'omp/viewer', checkedAt: new Date().toISOString(), tasks: [], messages: [entry] };
-  let offline = false;
-  const script = await readFile(new URL('app.js', import.meta.url), 'utf8');
-  await runInNewContext(script, {
-    fetch: async () => ({ ok: !offline, json: async () => snapshot }), AbortSignal,
-    document: { querySelector: id => get(id.slice(1)), getElementById: get, createElement: node },
-    setTimeout: callback => timers.push(callback),
-  });
-  const [meta, text] = get('activity').children[0].children;
-  assert.equal(text.textContent, markup);
-  assert.match(meta.textContent, /Reply to #11/);
-  assert.equal(get('tasks').children[0].textContent, 'No open tasks.');
-  const leaseUntil = '2030-01-02T03:04:05.000Z';
-  snapshot.tasks = [
-    { ...entry, state: 'blocked' }, { ...entry, state: 'ready', text: 'first ready' },
-    { ...entry, state: 'waiting' }, { ...entry, state: 'claimed', leaseUntil },
-    { ...entry, state: 'ready', text: 'second ready' },
-  ];
-  await timers.shift()();
-  const headings = () => get('tasks').children.map(group => group.children[0].textContent);
-  assert.deepEqual(headings(), ['ready (2)', 'claimed (1)', 'waiting (1)', 'blocked (1)']);
-  const groups = get('tasks').children;
-  assert.deepEqual(groups[0].children[1].children.map(item => item.children[1].textContent), ['first ready', 'second ready']);
-  const [claimMeta, claimText] = groups[1].children[1].children[0].children;
-  assert.ok(claimMeta.textContent.includes(`Lease expires: ${new Date(leaseUntil).toLocaleString()}`));
-  assert.equal(claimText.textContent, markup);
-  offline = true;
-  await timers.shift()();
-  assert.match(get('status').textContent, /showing last successful read/);
-  assert.equal(get('activity').children[0].children[1], text);
-  assert.equal(get('tasks').children, groups);
-  offline = false;
-  snapshot.messages = [];
-  snapshot.tasks = snapshot.tasks.filter(task => task.state !== 'waiting');
-  await timers.shift()();
-  assert.match(get('status').textContent, /^Live/);
-  assert.equal(get('activity').children[0].textContent, 'No messages yet.');
-  assert.deepEqual(headings(), ['ready (2)', 'claimed (1)', 'blocked (1)']);
-});
-
 test('pinned disposable Board: task and handoffs appear, other channels and secrets do not', { timeout: 20_000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'omp-viewer-test-'));
   const configHome = join(dir, 'config');
@@ -239,6 +187,27 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   assert.doesNotMatch(claimedRaw, /other channel content|private-claim-holder|"token"|"attachments"|"claim"|"actor"|"owner"/);
   const [task] = JSON.parse(claimedRaw).tasks;
   assert.deepEqual(task, { ...data.tasks[0], state: 'claimed', leaseUntil: claimed.claim.until });
+
+  // What a person needs from the queue: the hold's question, what a waiting task waits on, and how work ended.
+  const holder = ['--as', 'private-claim-holder'];
+  await command(...holder, 'tasks', 'block', task.id, '--kind', 'needs_input', '--', 'Which region?');
+  const waiting = await command('tasks', 'create', channel, 'ship after review', '--needs', task.id, '--label', 'step=ship', '--no-sync');
+  const done = await command('tasks', 'create', channel, 'draft notes', '--no-sync');
+  await command(...holder, 'tasks', 'claim', done);
+  await command(...holder, 'tasks', 'complete', done, '--', 'notes drafted');
+  const failed = await command('tasks', 'create', channel, 'flaky check', '--no-sync');
+  await command(...holder, 'tasks', 'claim', failed);
+  await command(...holder, 'tasks', 'fail', failed, '--', 'runner offline');
+  const settledRaw = await (await read()).text();
+  assert.doesNotMatch(settledRaw, /private-claim-holder|"token"|"claim"|"actor"|"owner"/);
+  const queue = JSON.parse(settledRaw);
+  const byId = Object.fromEntries(queue.tasks.map(entry => [entry.id, entry]));
+  assert.deepEqual(byId[task.id].hold, { kind: 'needs_input', reason: 'Which region?' });
+  assert.deepEqual(byId[waiting].needs, [{ id: task.id, state: 'blocked' }]);
+  assert.deepEqual(byId[waiting].labels, ['step=ship']);
+  assert.deepEqual(queue.settled.map(entry => [entry.id, entry.state, entry.outcome]),
+    [[failed, 'failed', 'runner offline'], [done, 'completed', 'notes drafted']]);
+  assert.ok(!queue.tasks.some(entry => entry.id === done || entry.id === failed));
   await stop();
   assert.equal((await read()).status, 503);
 });

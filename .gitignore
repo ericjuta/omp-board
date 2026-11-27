@@ -1,5 +1,8 @@
 node_modules/
 *.tgz
 
+# Viewer client bundle: npm run build:viewer
+viewer/dist/
+
 # Local eval state and private train transcripts
 .omp/ratchet/

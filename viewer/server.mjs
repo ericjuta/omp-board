@@ -10,11 +10,17 @@ const HOST = '127.0.0.1';
 const LIMIT = 50;
 const MAX_BYTES = 4 * 1024 * 1024;
 const REFRESH_MS = 5_000;
+const TASK_PAGES = 4;
+const SETTLED_LIMIT = 10;
+const settledStates = new Set(['completed', 'failed', 'canceled']);
 const assets = new Map(await Promise.all([
   ['/live', 'index.html', 'text/html'],
-  ['/live/app.js', 'app.js', 'text/javascript'],
+  ['/live/app.js', 'dist/main.js', 'text/javascript'],
   ['/live/style.css', 'style.css', 'text/css'],
-].map(async ([route, file, type]) => [route, [type, await readFile(new URL(file, import.meta.url))]])));
+].map(async ([route, file, type]) => [route, [type, await readFile(new URL(file, import.meta.url)).catch(error => {
+  // The client is bundled from viewer/ui; a checkout that was never built has no dist/.
+  throw new Error(`Viewer asset ${file} is missing (${error.code}). Run: npm run build:viewer`);
+})]])));
 
 function portNumber(raw) {
   if (!/^[1-9]\d{0,4}$/.test(raw) || Number(raw) > 65535) throw new Error('Invalid viewer or Board port');
@@ -44,11 +50,21 @@ async function boundedJson(response) {
 }
 
 const clip = (value, limit) => typeof value === 'string' ? value.slice(0, limit) : '';
-function project(message) {
+function project(message, { replies, states } = {}) {
   if (typeof message.id !== 'string' || typeof message.text !== 'string') throw new Error('Invalid Board message');
-  const state = clip(message.task?.state, 32);
-  const until = state === 'claimed' ? message.task.claim?.until : undefined;
+  const { task } = message;
+  const state = clip(task?.state, 32);
+  const until = state === 'claimed' ? task.claim?.until : undefined;
   const lease = typeof until === 'string' ? Date.parse(until) : NaN;
+  // Routing labels only: board.* labels repeat the task state.
+  const labels = Object.entries(message.labels ?? {})
+    .filter(([key, value]) => !key.startsWith('board.') && typeof value === 'string')
+    .slice(0, 10).map(([key, value]) => clip(`${key}=${value}`, 120));
+  const needs = (Array.isArray(task?.needs) ? task.needs : []).filter(id => typeof id === 'string').slice(0, 20)
+    .map(id => ({ id: clip(id, 128), state: states?.get(id) ?? '' }));
+  const hold = state === 'blocked' ? task.blocked : undefined;
+  const outcome = settledStates.has(state) ? clip(task.result ?? task.reason, 1000) : '';
+  // The claim holder and task owner are never projected.
   return {
     id: clip(message.id, 128),
     replyTo: clip(message.replyTo ?? message.re, 128),
@@ -57,6 +73,11 @@ function project(message) {
     text: message.deleted ? '[Deleted]' : message.text.length > 4000 ? `${clip(message.text, 3999)}…` : message.text,
     state,
     ...(Number.isFinite(lease) ? { leaseUntil: new Date(lease).toISOString() } : {}),
+    ...(labels.length ? { labels } : {}),
+    ...(needs.length ? { needs } : {}),
+    ...(hold ? { hold: { kind: clip(hold.kind, 32), reason: clip(hold.reason, 1000) } } : {}),
+    ...(outcome ? { outcome } : {}),
+    ...(Number.isInteger(replies) && replies > 0 ? { replies } : {}),
   };
 }
 
@@ -83,12 +104,28 @@ export function boardReader({ channel, boardPort = 4100, configHome } = {}) {
       }));
     };
     const messages = await read('/messages');
-    const tasks = await read('/tasks', { state: 'open' });
+    const open = await read('/tasks', { state: 'open' });
+    // The Board lists tasks oldest first only, so settled work is found by a bounded forward scan.
+    const all = [];
+    let scanCapped = false;
+    for (let page = 0, after; ; page++) {
+      if (page === TASK_PAGES) { scanCapped = true; break; }
+      const result = await read('/tasks', { state: 'all', ...(after === undefined ? {} : { after }) });
+      all.push(...result.tasks);
+      if (result.tasks.length < LIMIT || result.cursor == null) break;
+      after = String(result.cursor);
+    }
+    const visible = entry => entry.message.channel === channel && !entry.message.deleted;
+    const states = new Map([...all, ...open.tasks].map(entry => [entry.message.id, clip(entry.message.task?.state, 32)]));
+    const task = entry => project(entry.message, { replies: entry.replies, states });
     return {
       channel,
       checkedAt: new Date().toISOString(),
-      messages: messages.messages.slice(-LIMIT).filter(m => m.channel === channel).reverse().map(project),
-      tasks: tasks.tasks.slice(0, LIMIT).map(t => t.message).filter(m => m.channel === channel && !m.deleted).map(project),
+      messages: messages.messages.slice(-LIMIT).filter(m => m.channel === channel).reverse().map(m => project(m)),
+      tasks: open.tasks.slice(0, LIMIT).filter(visible).map(task),
+      settled: all.filter(entry => visible(entry) && settledStates.has(entry.message.task?.state))
+        .sort((a, b) => (b.message.version ?? 0) - (a.message.version ?? 0)).slice(0, SETTLED_LIMIT).map(task),
+      ...(scanCapped ? { settledPartial: true } : {}),
     };
   };
 }

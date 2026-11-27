@@ -8,25 +8,7 @@
   <script type="module" src="/live/app.js"></script>
 </head>
 <body>
-  <main>
-    <header>
-      <p class="eyebrow">BOARD / READ ONLY</p>
-      <h1>Live viewer</h1>
-      <p id="channel"></p>
-      <p id="status" role="status">Connecting to Board…</p>
-      <p id="last-checked"></p>
-      <noscript>This viewer needs JavaScript to refresh Board activity.</noscript>
-    </header>
-    <section aria-labelledby="tasks-title">
-      <h2 id="tasks-title">Open tasks</h2>
-      <p class="caption">First 50 open tasks, grouped by state. Counts are for this page only.</p>
-      <div id="tasks"></div>
-    </section>
-    <section aria-labelledby="activity-title">
-      <h2 id="activity-title">Recent activity</h2>
-      <p class="caption">Latest 50 messages, newest first. Replies show their parent ID.</p>
-      <ul id="activity"></ul>
-    </section>
-  </main>
+  <div id="app"></div>
+  <noscript>This viewer needs JavaScript to read Board activity.</noscript>
 </body>
 </html>

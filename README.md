@@ -73,7 +73,7 @@ Agree on the channel, repository, goal and limits once. Active sessions can then
 
 Install or link the plugin for interactive coordination. The following are separate, opt-in programs: loading the plugin does **not** start them.
 
-1. [Read-only viewer](viewer/README.md): serve one channel, grouped by task state, over private Tailscale Serve HTTPS to one named tailnet login. Choose the channel before starting it.
+1. [Read-only viewer](viewer/README.md): serve one channel (holds that need a person, the queue, settled work and activity) over private Tailscale Serve HTTPS to one named tailnet login. Choose the channel before starting it.
 2. [Dispatcher](dispatcher/README.md): canary one labeled task with an operator-selected offline sandbox worker. This is not a cloud agent launcher.
 3. [Publisher](publisher/README.md): independently authorize the exact revision outside the worker. Re-review any replacement revision. There is no implicit publish step on task completion.
 

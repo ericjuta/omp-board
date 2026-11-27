@@ -35,7 +35,8 @@
     "test": "node --test test/board.test.ts",
     "test:host": "bash test/host-install.sh",
     "smoke": "bash scripts/smoke.sh",
-    "test:coordination": "tsc -p dispatcher && tsc -p publisher && node --test dispatcher/*.test.ts publisher/*.test.ts viewer/*.test.mjs"
+    "build:viewer": "npm --prefix viewer/ui ci && npm --prefix viewer/ui run build",
+    "test:coordination": "npm run build:viewer && npm --prefix viewer/ui run check && npm --prefix viewer/ui test && tsc -p dispatcher && tsc -p publisher && node --test dispatcher/*.test.ts publisher/*.test.ts viewer/*.test.mjs"
   },
   "dependencies": {
     "@vercel/board": "0.56.1"
