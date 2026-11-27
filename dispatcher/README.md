@@ -14,6 +14,30 @@ user namespaces, and a private `/run/user/<uid>` (mode 0700). The launcher
 preflights the sandbox before making any Board writes. If the kernel or host
 policy disallows it, stop; there is no unsandboxed fallback.
 
+On Ubuntu 24.04+ hosts (`kernel.apparmor_restrict_unprivileged_userns = 1`),
+unconfined `bwrap` loses the capabilities it needs inside its own user
+namespace and preflight fails with `bwrap: loopback: Failed RTM_NEWADDR:
+Operation not permitted`. Do **not** turn the restriction off globally. Give
+`bwrap` the same named profile Ubuntu ships for `crun`, `podman` and
+`rootlesskit`:
+
+```sh
+sudo sh -c 'cat > /etc/apparmor.d/bwrap' <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+
+  include if exists <local/bwrap>
+}
+EOF
+sudo apparmor_parser -r /etc/apparmor.d/bwrap
+```
+
+This only names `bwrap` to AppArmor; every sandbox restriction (seccomp socket
+denial, capability drop, read-only root, resource limits) is unchanged.
+
 Choose a dedicated exact channel and one trusted executable. The channel and
 `omp.dispatch=offline-v1` label are both required; a reply, mention, new
 unlabeled task, or label in a different channel cannot wake a worker. Use the

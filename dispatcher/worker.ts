@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 
@@ -79,7 +80,15 @@ export async function prepareWorker(executable: string, signal: AbortSignal) {
   if (process.getuid?.() === 0 || !isAbsolute(executable)) throw new Error('Run as a non-root user with an absolute worker path.');
   const file = await stat(executable);
   if (!file.isFile() || !(file.mode & 0o111) || file.mode & 0o6000) throw new Error('Worker must be a regular, non-setuid executable.');
-  if (await launch(executable, '', signal, 3000, true) !== 'ok') throw new Error('Sandbox preflight failed.');
+  if (await launch(executable, '', signal, 3000, true) !== 'ok') {
+    let hint = '';
+    try {
+      if (readFileSync('/proc/sys/kernel/apparmor_restrict_unprivileged_userns', 'utf8').trim() === '1') {
+        hint = ' AppArmor restricts unprivileged user namespaces on this host; install the /etc/apparmor.d/bwrap profile documented in dispatcher/README.md.';
+      }
+    } catch { /* unknown host */ }
+    throw new Error('Sandbox preflight failed.' + hint);
+  }
   return (job: Job, stop: AbortSignal, timeout = runtimeMs) => {
     if (!/^\d{1,16}$/.test(job.id) || Buffer.byteLength(job.text) > maxTaskBytes) throw new Error('Invalid worker input.');
     return launch(executable, JSON.stringify({ id: job.id, text: job.text }) + '\n', stop, Math.min(timeout, runtimeMs));
