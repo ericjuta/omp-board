@@ -208,3 +208,11 @@ test('two sessions race for one real vb lease; only the current holder can renew
   assert(Date.parse(claim.claim.until) > Date.now());
   await call(b, { action: 'task_complete', taskId: large.task.id });
 });
+
+test('release version matches both root lockfile entries', () => {
+  const load = createRequire(import.meta.url);
+  const { version } = load('../package.json');
+  const lock = load('../package-lock.json');
+  assert.equal(lock.version, version);
+  assert.equal(lock.packages[''].version, version);
+});
