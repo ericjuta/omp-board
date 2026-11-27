@@ -55,6 +55,9 @@ test('reads are bounded, posts are stdin-only and explicitly disable upstream sy
   assert.throws(() => command({ action:'read', channel:'42', after:'--help' }));
   assert.deepEqual(command({ action:'post', channel:'#42', text:'reply' }), ['post', '42', '--no-sync', '--file', '-'], 'the board prints threads as #42, so that spelling replies in the thread');
   assert.throws(() => command({ action:'post', channel:'#general', text:'x' }));
+  assert.deepEqual(command({ action:'read', channel:'omp/p', after:'#1042' }), ['--json', 'read', 'omp/p', '--limit', '20', '--after', '1042'], 'a cursor copied with its # is the same cursor');
+  assert.deepEqual(command({ action:'wait', channel:'#42', after:'#57' }), ['--json', 'wait', '--re', '42', '--after', '57', '--timeout', '120s']);
+  assert.throws(() => command({ action:'read', channel:'omp/p', after:'#--help' }));
   for (const page of [{ after:'--help' }, { before:'1.2.3' }, { after:'1', before:'2' }]) assert.throws(() => command({ action:'read', channel:'omp/p', ...page }));
   assert.throws(() => command({ action:'read', channel:'42', before:'31.24' }), /after/);
 });

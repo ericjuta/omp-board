@@ -222,9 +222,13 @@ function planBody(plan: PlanTask[] | undefined): string {
 // a list action become a write (or `tasks run`), even if a channel has that name.
 const taskVerbs = new Set(['create', 'claim', 'run', 'renew', 'release', 'complete', 'fail', 'block', 'unblock', 'reopen', 'assign', 'needs', 'cancel']);
 
-/** The board prints threads as "#42", so that spelling is a thread ID too; "#name" is still refused. */
+/** The board prints messages as "#42", so that spelling is a thread ID and a cursor too; "#name" is still refused. */
 function plainThread(input: BoardInput): BoardInput {
-  return input.channel === undefined ? input : { ...input, channel: input.channel.replace(/^#(?=\d+$)/, '') };
+  const plain = { ...input };
+  for (const field of ['channel', 'after', 'before'] as const) {
+    if (typeof plain[field] === 'string') plain[field] = plain[field].replace(/^#(?=\d+$)/, '');
+  }
+  return plain;
 }
 
 export function command(request: BoardInput): string[] {
