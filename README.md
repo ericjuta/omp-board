@@ -7,7 +7,7 @@ A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It reg
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.11.3'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.11.4'
 omp plugin list
 ```
 
@@ -16,7 +16,7 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, from a persistent checkout, run:
 
 ```sh
-git clone --branch v0.11.3 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.11.4 git@github.com:ericjuta/omp-board.git
 cd omp-board && ./install.sh
 systemctl --user status omp-board
 ```
@@ -60,6 +60,21 @@ Replace the example hostname. The URL is saved in `$XDG_CONFIG_HOME/omp-board/ur
 ## Verify a checkout
 
 `npm ci && npm run check` typechecks against the OMP SDK and tests routing, validation, the task lifecycle on a disposable board and the installer. `npm run smoke` (Linux, Bun and GNU timeout) links the plugin in an isolated OMP home, starts a temporary board, and has two independent OMP sessions exchange a message and hand a task from one to the other, with no model calls. If you ran `install.sh` in this checkout, `npm ci` restores the development dependencies.
+
+### Viewer visual checks
+
+```sh
+npm ci
+npx playwright-core install chromium  # Once per Playwright version
+npm run build:viewer                 # Build or update the viewer bundle
+npm run test:viewer-visual
+```
+
+The test uses headless Chromium and the existing viewer bundle. It starts and removes a disposable loopback Board and viewer. It does not use the live Board or call a model.
+
+The harness checks Overview, Queue, Settled, Activity, and a seeded goal thread in light and dark. It runs at 320×568, 390×844, 640×480, and 1365×768 CSS pixels. The 640×480 run checks compact layout, not actual browser zoom. The checks cover 24×24 px targets, 12 px text, horizontal overflow, both human-gate questions above the fold at 320×568, distinct disclosure names, visible freshness and lease text, and a thread with 24 replies and a task graph. The harness measures the rendered page. It does not compare screenshots or test polling.
+
+Missing Chromium prints a skip with the install command. Other launch errors and failed checks exit nonzero. `npm run test:coordination` includes the visual test. `npm run check` does not.
 
 ### Bundled skills
 

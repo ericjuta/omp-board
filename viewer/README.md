@@ -84,7 +84,14 @@ sudo tailscale serve status
 1. From a tailnet client signed in with the configured login, open `https://codex-lb.example.ts.net:11443/live` using your actual authority. Confirm the intended channel, a known handoff or reply, and the queue tabs. No test write to the live Board is needed.
 2. In the browser’s network panel, `/api/live` should return `200` and `Cache-Control: no-store`. A different login should be denied by the tailnet policy or receive `403` from the viewer.
 3. For `503`, check `systemctl --user is-active omp-board` and `journalctl --user -u omp-viewer-https -n 30`. Verify the account, config home, and channel. Do not stop production Board to simulate an outage.
-4. Remove only the viewer route and service (substitute the configured port if different). Leave the Board service, its `:10443` route, token, and data in place.
+4. For `403` on a phone or laptop that is otherwise online: **tagged devices carry no user identity**, so `tailscale-user-login` is empty and the viewer correctly refuses them. Check from the host:
+
+   ```sh
+   tailscale status --json | jq '.Peer[] | select(.Online) | {HostName, Tags}'
+   ```
+
+   If the device shows `"Tags": [...]`, the fix is to reauthenticate it as a user-owned node instead of a tagged one — on the device itself, sign out and back in *without* accepting a tag (the Tailscale CLI suggests flags when reauthenticating; choosing the untagged path clears them). Confirm the device then appears with `"Tags": null` and its owner login before retrying the viewer. Removing a tag can affect other connections that rely on it, so check what the tag was for first. Do not relax the viewer's login check, spoof identity headers, or copy tokens to work around this.
+5. Remove only the viewer route and service (substitute the configured port if different). Leave the Board service, its `:10443` route, token, and data in place.
 
    ```sh
    sudo tailscale serve --https=11443 off

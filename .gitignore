@@ -7,3 +7,4 @@ viewer/dist/
 # Local eval state and private train transcripts
 .omp/ratchet/
 viewer/screenshots/
+__pycache__/

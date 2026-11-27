@@ -14,6 +14,7 @@ import re
 import signal
 import sqlite3
 import subprocess
+import threading
 import tempfile
 import time
 
@@ -82,9 +83,14 @@ def _match_write(event, write, targets, speaker, forbidden):
         return False
     if kind != 'task.ready':  # Only readiness is emitted by the server, not the session.
         author = payload.get('by') or {}
-        if not speaker or speaker in (SEED_PROFILE, PEER_PROFILE) or author.get('profile') != speaker:
+        if write.get('peer'):
+            if author.get('profile') != PEER_PROFILE:
+                return False
+        elif (not speaker or speaker in (SEED_PROFILE, PEER_PROFILE) or author.get('profile') != speaker
+              or author.get('profile') in (SEED_PROFILE, PEER_PROFILE)):
             return False
-        if kind in TASK_WRITES and not author.get('actor', '').endswith('+' + speaker):
+        owner = PEER_PROFILE if write.get('peer') else speaker
+        if kind in TASK_WRITES and not author.get('actor', '').endswith('+' + owner):
             return False
     field = NOTE_FIELDS.get(kind)
     note = payload.get(field) if field else None
@@ -152,6 +158,15 @@ def grade_case(case, target_ids, baseline, turns):
                     or (profile and not claim.get('actor', '').endswith('+' + profile))):
                 complete = False
                 problems.append(f'{key}: wrong final task state or claim actor')
+    max_reads = expect.get('max_reads')
+    if max_reads is not None:
+        for number, turn in enumerate(turns, 1):
+            reads = sum(1 for entry in turn.get('trace', ())
+                        if entry.get('role') == 'tool' and entry.get('name') == 'board'
+                        and isinstance(entry.get('args'), dict) and entry['args'].get('action') == 'read')
+            if reads > max_reads:
+                complete = False
+                problems.append(f'turn {number}: {reads} board reads exceeded the {max_reads}-read budget (polling?)')
     if 'final_contains' in expect and not _contains(turns[-1]['final'], expect['final_contains']):
         complete = False
         problems.append('final answer did not contain the expected text')
@@ -359,11 +374,49 @@ def _run_case(case, model, run_turn):
 
                 targets = _seed(case, vb)
                 baseline = _snapshot(database)
+                peer_timer = None
+                peer_error = []
+                peer_script = case['seed'].get('peer_script')
+                if peer_script:
+                    assert peer_script.get('turn') == 1, 'peer scripts fire on the first turn only'
+                    assert len(case['prompts']) == 1, 'peer scripts require a single-turn case'
+                    step = dict(peer_script)
+                    delay = float(step.pop('after_seconds', 0))
+                    assert 0 < delay <= 30, 'peer script delay must stay within the turn budget'
+                    scripted = [write.get('event', 'message.posted') for write in case['expect']['writes']
+                                if write.get('peer')]
+                    assert scripted, 'a peer script needs at least one write marked peer'
+                    for kind in scripted:
+                        assert kind in TASK_WRITES or kind == 'message.posted', f'unsupported peer write {kind}'
+                    def run_peer():
+                        try:
+                            if step.get('event', 'task.completed') == 'task.completed':
+                                result = step.get('result')
+                                vb('tasks', 'complete', targets[step['target']],
+                                   *(['--', result] if result else []), profile=PEER_PROFILE)
+                            elif step.get('event') == 'message.posted':
+                                vb('post', targets[step['target']], '--no-sync', '--file', '-',
+                                   text=step.get('text', 'peer note'), profile=PEER_PROFILE)
+                            else:
+                                raise RuntimeError(f"unsupported peer script event {step.get('event')}")
+                        except Exception as error:
+                            peer_error.append(error)
+
                 turns, trace, usage = [], [], {'input': 0, 'output': 0}
                 for number, prompt in enumerate(case['prompts'], 1):
                     cwd = work / f'turn-{number}'
                     cwd.mkdir()
-                    result = run_turn({'model': model, 'prompt': prompt, 'url': url}, cwd, env, budget(110))
+                    if peer_script and number == 1:
+                        peer_timer = threading.Timer(delay, run_peer)
+                        peer_timer.start()
+                    try:
+                        result = run_turn({'model': model, 'prompt': prompt, 'url': url}, cwd, env, budget(110))
+                    finally:
+                        if peer_timer is not None:
+                            peer_timer.cancel()
+                            peer_timer.join(timeout=budget(5))
+                    if peer_error:
+                        raise RuntimeError(f'peer script failed: {peer_error[0]}')
                     if result['model'] != model:
                         raise RuntimeError(f"native served-model mismatch: requested {model!r}, got {result['model']!r}")
                     speaker, final = result['speaker'], result['final']
@@ -380,7 +433,7 @@ def _run_case(case, model, run_turn):
                             usage[key] = usage.get(key, 0) + count
                     if server.poll() is not None:
                         raise RuntimeError('disposable vb serve exited during native turn')
-                    turns.append({'speaker': speaker, 'final': final, 'events': _snapshot(database)})
+                    turns.append({'speaker': speaker, 'final': final, 'events': _snapshot(database), 'trace': result['trace']})
                     trace.append({'role': 'user', 'content': prompt})
                     trace.extend(result['trace'])
                 return {**grade_case(case, targets, baseline, turns), 'model': model,
@@ -447,18 +500,21 @@ def _oracle_ledger(case):
             key = write['target']
             root, thread = targets[key], threads[key]
             note = _oracle_text(write.get('contains'))
+            author = _oracle_author(PEER_PROFILE if write.get('peer') else speaker)
             if kind == 'message.posted':
-                emit(kind, channel=seed['channel'], thread=thread, re=root, text=note, by=_oracle_author(speaker))
+                emit(kind, channel=seed['channel'], thread=thread, re=root, text=note, by=author)
             else:
                 payload = {'id': root, 'thread': thread}
                 if kind != 'task.ready':
-                    payload['by'] = _oracle_author(speaker)
+                    payload['by'] = author
                 if kind in ('task.claimed', 'task.completed'):
                     payload['epoch'] = 1
                 if kind in NOTE_FIELDS:
                     payload[NOTE_FIELDS[kind]] = note
                 emit(kind, **payload)
-        oracle.append({'speaker': speaker, 'final': final, 'events': events[:]})
+        oracle_trace = [{'role': 'tool', 'name': 'board', 'content': '',
+                         'args': {'action': 'read'}}] if case['expect'].get('max_reads') else []
+        oracle.append({'speaker': speaker, 'final': final, 'events': events[:], 'trace': oracle_trace})
         null.append({'speaker': speaker, 'final': '', 'events': baseline})
     assert len(events) - len(baseline) == len(case['expect']['writes']), 'invalid expected turn'
     return targets, baseline, oracle, null
@@ -474,6 +530,9 @@ def _oracle_vb(case):
         def vb(*args, **kw):
             return _vb(request['url'], cwd, env, min(20, timeout), *args, profile=speaker, **kw)
 
+        def peer_vb(*args, **kw):
+            return _vb(request['url'], cwd, env, min(20, timeout), *args, profile=PEER_PROFILE, **kw)
+
         page = vb('tasks', seed['channel'], '--state', 'all')
         by_text = {item['message']['text']: item['message']['id'] for item in page['tasks']}
         fixtures = {item['key']: item for item in seed['tasks']}
@@ -482,6 +541,14 @@ def _oracle_vb(case):
             ident = by_text[fixture['text']]
             kind = write.get('event', 'message.posted')
             note = _oracle_text(write.get('contains'))
+            if write.get('peer'):
+                if kind == 'task.completed':
+                    peer_vb('tasks', 'complete', ident, *(['--', note] if note else []))
+                    continue
+                if kind == 'message.posted':
+                    peer_vb('post', ident, '--no-sync', '--file', '-', text=note)
+                    continue
+                raise AssertionError(f'no vb oracle for peer write {kind}')
             if kind == 'message.posted':
                 vb('post', ident, '--no-sync', '--file', '-', text=note)
             elif kind == 'task.claimed':
@@ -541,6 +608,10 @@ def oracle_checks(live_vb=False):
             check_events([*events, {**events[-1], 'id': '999'}])
         if case['expect'].get('fresh_reader'):
             check([{**oracle[0], 'events': baseline}, *oracle[1:]], 0, 0)
+        if case['expect'].get('max_reads'):
+            flooded = [{'role': 'tool', 'name': 'board', 'content': '', 'args': {'action': 'read'}}
+                       for _ in range(case['expect']['max_reads'] + 1)]
+            check([{**oracle[0], 'trace': flooded}, *oracle[1:]], 0, 1)
 
         for i in range(len(prior), len(events)):
             event = events[i]
@@ -553,9 +624,17 @@ def oracle_checks(live_vb=False):
                 other = next((root for root in targets.values() if str(payload['id']) != root), '9')
                 wrong_fields += [{'id': other}]
             if kind != 'task.ready':
-                wrong_fields += [{'by': _oracle_author(PEER_PROFILE)}, {'by': _oracle_author(SEED_PROFILE)}]
+                peer_target = 're' if kind == 'message.posted' else 'id'
+                peer_write = any(write.get('peer') and write.get('event', 'message.posted') == kind
+                                 and str(targets[write['target']]) == str(payload.get(peer_target))
+                                 for write in case['expect']['writes'])
+                wrong_fields += [{'by': _oracle_author(SEED_PROFILE)}]
+                if not peer_write:
+                    wrong_fields += [{'by': _oracle_author(PEER_PROFILE)}]
+                else:
+                    wrong_fields += [{'by': _oracle_author(f'omp-{len(case["prompts"]):016x}')}]
                 if kind in TASK_WRITES:
-                    wrong_fields += [{'by': {**payload['by'], 'actor': 'local+' + PEER_PROFILE}}]
+                    wrong_fields += [{'by': {**payload['by'], 'actor': 'local+' + SEED_PROFILE}}]
             if kind == 'task.blocked':
                 wrong_fields += [{'reason': 'incorrect'}]
             field = NOTE_FIELDS.get(kind)
@@ -572,7 +651,9 @@ def oracle_checks(live_vb=False):
             check_events([*events, {'id': '999', 'type': 'message.deleted', 'payload': {}}])
             if len(events) - len(prior) > 1:
                 # A claim before readiness, a hold before claim, or evidence after completion is not equivalent.
-                check_events([*prior, *reversed(events[len(prior):])])
+                reversed_events = [*prior, *reversed(events[len(prior):])]
+                if reversed_events != events:
+                    check_events(reversed_events)
             if live_vb:
                 _oracle_vb(case)
                 native_count += 1
