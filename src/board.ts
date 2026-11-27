@@ -547,6 +547,11 @@ export async function runBoard(request: BoardInput, sessionId: string, signal?: 
     if (input.action === 'wait') return waitOutput(input, output);
     if (input.action === 'read') return /^\d+$/.test(input.channel ?? '') ? threadOutput(input, output) : channelOutput(input, output);
   } catch { throw new Error(`Board ${input.action} at ${url} returned an unreadable result.${retry}`); }
+  // Say where a post landed: a reply meant for a thread but sent to its channel opens a topic nobody reads.
+  if (input.action === 'post' && /^\d+$/.test(output)) {
+    return /^\d+$/.test(input.channel ?? '') ? `#${output} posted as a reply in thread #${input.channel}.`
+      : `#${output} posted as a new thread in ${input.channel}. To reply in an existing thread, post to its ID instead.`;
+  }
   const text = (input.action === 'status' ? `${url} (${source})\n` : '') + output;
   return text.length <= outputLimit ? text || '(empty)' : `${text.slice(0, outputLimit)}\n[output truncated]`;
 }

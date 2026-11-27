@@ -95,8 +95,8 @@ try {
   assert(identity, `missing OMP session identity:\n${status}`);
   if (role === 'writer') {
     await call({ action: 'create', channel });
-    const thread = await call({ action: 'post', channel, text: message });
-    assert.match(thread, /^[1-9]\d*$/, 'expected a new thread ID');
+    const thread = (await call({ action: 'post', channel, text: message })).match(/^#([1-9]\d*) posted as a new thread/)?.[1];
+    assert(thread, 'expected a new thread ID');
     // Pass only addressing metadata, not messages or credentials, to the second host.
     const review = JSON.parse(await call({ action: 'task_create', channel, text: 'OMP smoke task', labels: ['step=review'] }));
     assert.equal(review.task.state, 'ready');

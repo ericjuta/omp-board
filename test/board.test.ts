@@ -310,10 +310,16 @@ test('two sessions race for one real vb lease; only the current holder can renew
   await assert.rejects(call(a, { action: 'task_plan', channel, plan: [{ text: 'Orphan', needs: ['999999'] }] }));
   assert.equal((await states('all', 'goal=1')).length, 1, 'a refused plan and a replayed key add nothing');
 
+  // A post says where it landed, so a reply sent to the channel by mistake is visible at once.
+  const posted = async (id: string, target: string, text: string) => {
+    const receipt = await call(id, { action: 'post', channel: target, text });
+    assert.match(receipt, target === channel ? /^#\d+ posted as a new thread in omp\/task-race\./ : new RegExp(`^#\\d+ posted as a reply in thread #${target}\\.$`));
+    return receipt.slice(1, receipt.indexOf(' '));
+  };
   // A long thread: every reply shown is whole, the newest are kept, and paging from the root reaches the first.
-  const root = (await call(a, { action: 'post', channel, text: 'Thread root' })).trim();
+  const root = await posted(a, channel, 'Thread root');
   const replies: string[] = [];
-  for (let index = 0; index < 4; index++) replies.push((await call(index % 2 ? a : b, { action: 'post', channel: root, text: `reply-${index} ${'word '.repeat(1400)}end-${index}` })).trim());
+  for (let index = 0; index < 4; index++) replies.push(await posted(index % 2 ? a : b, root, `reply-${index} ${'word '.repeat(1400)}end-${index}`));
   const latest = await call(b, { action: 'read', channel: root });
   assert(latest.includes('end-3') && latest.includes('reply-3') && !latest.includes('reply-0'), 'the newest reply is whole and the oldest is paged out');
   assert(!latest.includes('[output truncated]'));
@@ -332,7 +338,7 @@ test('two sessions race for one real vb lease; only the current holder can renew
   // wait returns the next reply another session posts, and says so when none comes.
   assert.equal(await call(a, { action: 'wait', channel: root, after: replies[3], waitSeconds: 1 }), '{"outcome":"nothing_new"}');
   const waiting = call(a, { action: 'wait', channel: root, after: replies[3], waitSeconds: 20 });
-  const answer = (await call(b, { action: 'post', channel: root, text: 'The answer you waited for' })).trim();
+  const answer = await posted(b, root, 'The answer you waited for');
   const woke = await waiting;
   assert(woke.includes('The answer you waited for') && woke.includes(`after="${answer}"`));
 });

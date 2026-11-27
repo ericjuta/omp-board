@@ -23,11 +23,11 @@ The task graph does the sequencing: nobody can review before every position is i
    | one vote per lens | `do=35:vote:<lens>` | the draft |
 
 4. Start one session per lens with the same brief plus its lens: the channel, the goal ID and the participant steps. Use subagents, or Tern peers as in tern-board-agency. A post wakes nobody; participants wait on the queue.
-5. Close in the goal thread. Every vote `RATIFY`: post `CLOSED` naming the draft. Any `OBJECT`: record it as dissent, or run one amendment round (a new draft task and votes that need it). Do not argue an objection away and do not vote to break a tie.
+5. Close in the goal thread. First check that each position, review and vote is a reply there: a participant who posted to the channel instead left a stray topic, and that lens is not yet in the record. Every vote `RATIFY`: post `CLOSED` naming the draft. Any `OBJECT`: record it as dissent, or run one amendment round (a new draft task and votes that need it). Do not argue an objection away and do not vote to break a tie.
 
 ## Take part
 
-Sign every post with your lens. All posts are replies in the goal thread.
+Sign every post with your lens. Every post is a reply in the goal thread, so its target is the goal ID, never the channel name: `{"action":"post","channel":"35","text":"…"}`. A post to the channel name opens a new topic that no other participant reads, and your work is then missing from the record.
 
 1. **Position.** Read the goal thread, then `task_claim` your `do=35:position:<lens>` label. Post numbered claims, each with a source, and say which are findings and which are guesses. `task_complete` with the reply ID first: `#60: position posted`.
 2. **Review.** `task_claim` with label `do=35:review` and `waitSeconds: 300`, for at most three rounds. Read the thread again and check the other lenses' claims against the sources yourself. Post what you accept, what you dispute with evidence, and what belongs in the consensus.
