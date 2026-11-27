@@ -249,23 +249,29 @@ function activity(h: Html.H<Message>, ctx: Context, snapshot: Snapshot, filter: 
     h.fieldset.class("filter").children(h.legend.children("Filter activity"), filters.map(value =>
       h.label.key(value).children(h.input.attr("type", "radio").attr("name", "activity-filter").prop("checked", filter === value)
         .on("change", () => Msg.Filtered({ value })), value))),
-    filter === "Tasks" ? h.p.class("caption").children("Task records show their current state. Board activity does not include lease or settlement events.") : null,
-    messages.length ? h.ul.class("activity").children(messages.map(entry => {
-      const parent = entry.replyTo && ctx.entries.get(entry.replyTo) || ctx.entries.get(entry.rootId)
-      const parentId = entry.replyTo && (!parent || parent.id === entry.replyTo) ? entry.replyTo : entry.rootId
-      const text = parent?.text.trim().replace(/\s+/g, " ") || "Preview unavailable"
-      const summary = text.length > 160 ? `${text.slice(0, 159)}…` : text
-      return h.li.key(entry.id).id(cardId("activity", entry.id)).attr("data-reading-card", "").class("activity-row").children(
-        h.div.class("activity-time").children(time(h, entry.at), h.span.class("caption").children(dateLabel(entry.at))),
-        h.div.class("activity-body").children(
-          h.div.class("meta").children(primary(h, ctx, entry, "activity"),
-            h.span.children(entry.state ? `Created by ${entry.author || "Unknown profile"}` : entry.author || "Unknown profile"),
-            entry.state ? h.span.children(stateLabel(entry.state)) : null),
-          entry.replyTo ? openLink(h, ctx, parentId, `in #${parentId}: ${summary}`).id(`activity-parent-${entry.id}`).class("parent-preview") : null,
-          question(h, ctx, entry, "activity"), preview(h, ctx, entry, "activity"), outcome(h, ctx, entry, "activity"),
-          needs(h, ctx, entry, "activity"), lease(h, entry, ctx.now)
-        ))
-    })) : h.p.class("empty").children("No matching activity.")
+    h.div.class("evidence").children(
+      h.header.class("section-heading").children(
+        h.p.class("caption").children("Filters apply to the latest 50 Board messages and task records, newest first."),
+        filter !== "Messages" ? h.p.class("caption").children("Task records show current state, not a history of claims or outcomes.") : null,
+        messages.some(entry => entry.state === "claimed") ? h.p.class("caption").children(leaseDefinition) : null),
+      messages.length ? h.ul.class("activity").children(messages.map(entry => {
+        const parent = entry.replyTo && ctx.entries.get(entry.replyTo) || ctx.entries.get(entry.rootId)
+        const parentId = entry.replyTo && (!parent || parent.id === entry.replyTo) ? entry.replyTo : entry.rootId
+        const text = parent?.text.trim().replace(/\s+/g, " ") || "Preview unavailable"
+        const summary = text.length > 160 ? `${text.slice(0, 159)}…` : text
+        return h.li.key(entry.id).id(cardId("activity", entry.id)).attr("data-reading-card", "").class(`activity-row${entry.hold ? " gate" : ""}`).children(
+          h.div.class("activity-time").children(time(h, entry.at), h.span.class("caption").children(dateLabel(entry.at))),
+          h.div.class("activity-body").children(
+            h.div.class("meta").children(primary(h, ctx, entry, "activity"),
+              h.span.children(entry.state ? `Created by ${entry.author || "Unknown profile"}` : entry.author || "Unknown profile"),
+              entry.state ? h.span.children(stateLabel(entry.state)) : null),
+            entry.replyTo ? h.p.class("parent-preview").children("Reply to ",
+              idLink(h, ctx, parentId).id(`activity-parent-${entry.id}`).attr("aria-label", `Open parent #${parentId}`),
+              parent ? ` (preview): ${summary}` : ": Preview unavailable") : null,
+            question(h, ctx, entry, "activity"), preview(h, ctx, entry, "activity"), outcome(h, ctx, entry, "activity"),
+            needs(h, ctx, entry, "activity"), lease(h, entry, ctx.now, false)
+          ))
+      })) : h.p.class("empty").children("No matching activity."))
   )
 }
 
