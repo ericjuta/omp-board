@@ -1,11 +1,36 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { command, endpoint, localURL, runBoard, sessionProfile } from '../src/board.ts';
+import type { TestContext } from 'node:test';
+import { command, endpoint, localURL, runBoard, saveEndpoint, sessionProfile } from '../src/board.ts';
+import type { BoardInput } from '../src/board.ts';
 
-test('sessions in arbitrary projects share the default endpoint; explicit plugin override wins', () => {
-  assert.equal(endpoint({}), localURL);
-  assert.equal(endpoint({ BOARD_URL: 'https://host.tail.ts.net/api/board/' }), 'https://host.tail.ts.net/api/board');
-  assert.equal(endpoint({ BOARD_URL: 'not a board', OMP_BOARD_URL: localURL }), localURL);
+function sandbox(t: TestContext): string {
+  const dir = mkdtempSync(join(tmpdir(), 'omp-board-test-'));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  return dir;
+}
+
+test('routing is isolated from the real home; plugin override, BOARD_URL, saved URL, then default', t => {
+  const home = sandbox(t);
+  const env = { HOME: home, XDG_CONFIG_HOME: join(home, 'xdg') };
+  const saved = 'https://host.tail.ts.net/api/board';
+  assert.equal(endpoint(env), localURL);
+  assert.equal(saveEndpoint(`${saved}/`, env), saved);
+  assert.equal(endpoint(env), saved);
+  assert.equal(endpoint({ ...env, BOARD_URL: localURL }), localURL);
+  assert.equal(endpoint({ ...env, BOARD_URL: 'not a board', OMP_BOARD_URL: saved }), saved);
+
+  const fallback = { HOME: home, XDG_CONFIG_HOME: 'not-an-absolute-path' };
+  assert.equal(endpoint(fallback), localURL);
+  const homeSaved = 'http://127.0.0.1:9999/api/board';
+  saveEndpoint(homeSaved, fallback);
+  assert.equal(endpoint({ HOME: home }), homeSaved);
+  assert.equal(endpoint(env), saved);
 });
 
 test('never fall back to a cloud board, send to a bare host or echo a secret in a rejected URL', () => {
@@ -36,4 +61,150 @@ test('reject ambiguous actions, options posing as channels and unusable posts', 
 
 test('pre-cancelled operations do not contact a board', async () => {
   await assert.rejects(runBoard({ action:'post', channel:'omp/test', text:'cancelled' }, 'test', AbortSignal.abort()), { name:'AbortError' });
+});
+
+test('task actions map only to native vb primitives, not task run or a synthetic read-then-write', () => {
+  const cases: [BoardInput, string[]][] = [
+    [{ action: 'task_create', channel: 'omp/test', text: '--claim' }, ['create', 'omp/test', '-', '--no-sync']],
+    [{ action: 'task_list' }, ['--state', 'open', '--limit', '20']],
+    [{ action: 'task_list', channel: 'omp/test', state: 'claimed' }, ['omp/test', '--state', 'claimed', '--limit', '20']],
+    [{ action: 'task_claim', taskId: '#42' }, ['claim', '42']],
+    [{ action: 'task_claim', channel: 'omp/test', leaseSeconds: 30 }, ['claim', '--ready', 'omp/test', '--lease', '30s']],
+    [{ action: 'task_renew', taskId: '42', leaseSeconds: 3600 }, ['renew', '42', '--lease', '3600s']],
+    [{ action: 'task_release', taskId: '42' }, ['release', '42']],
+    [{ action: 'task_complete', taskId: '42' }, ['complete', '42']],
+    [{ action: 'task_complete', taskId: '42', result: '--help' }, ['complete', '42', '--', '--help']],
+    [{ action: 'task_fail', taskId: '42', reason: '--url https://example.test' }, ['fail', '42', '--', '--url https://example.test']],
+  ];
+  for (const [input, args] of cases) assert.deepEqual(command(input), ['--json', 'tasks', ...args]);
+});
+
+test('invalid task combinations and injection-shaped inputs fail validation', () => {
+  for (const input of [
+    { action: 'task_list', channel: 'run' }, { action: 'task_list', channel: 'release' },
+    { action: 'task_list', state: '--help' }, { action: 'task_list', leaseSeconds: 30 },
+    { action: 'task_claim' }, { action: 'task_claim', taskId: '42', channel: 'omp/test' },
+    { action: 'task_claim', taskId: '--ready' }, { action: 'task_claim', channel: '42' },
+    { action: 'task_claim', channel: 'omp/' }, { action: 'task_claim', taskId: '42', token: 'secret' },
+    { action: 'task_create', channel: '../test', text: 'valid' }, { action: 'task_create', channel: 'omp/test' },
+    { action: 'task_create', channel: 'omp/test', text: 'nul\0' }, { action: 'task_create', channel: 'omp/test', text: 'a'.repeat(8001) },
+    { action: 'task_release', taskId: '42', state: 'ready' }, { action: 'task_renew' },
+    { action: 'task_complete', taskId: '42', result: '\n' }, { action: 'task_complete', taskId: '42', result: '\ud800' },
+    { action: 'task_fail', taskId: '42' }, { action: 'task_fail', taskId: '42', reason: 'a'.repeat(1001) },
+  ]) assert.throws(() => command(input as BoardInput));
+  for (const leaseSeconds of [29, 3601, 30.5, NaN, Infinity]) {
+    assert.throws(() => command({ action: 'task_renew', taskId: '42', leaseSeconds }), /leaseSeconds/);
+  }
+});
+
+test('two sessions race for one real vb lease; only the current holder can renew or settle it', { timeout: 45_000 }, async t => {
+  const home = mkdtempSync(join(tmpdir(), 'omp-board-race-'));
+  const cli = join(dirname(createRequire(import.meta.url).resolve('@vercel/board/package.json')), 'dist/cli.mjs');
+  // No real board URL, token, project, or user config is inherited. The port
+  // comes from the server after it has bound and written its local token file.
+  const env = { HOME: home, PATH: dirname(process.execPath), TMPDIR: home };
+  assert.match(basename(process.execPath), /^node(?:\.exe)?$/, 'test expects to run under Node');
+  const child = spawn(process.execPath, [cli, 'serve', '--port', '0', '--dir', join(home, 'data'), '--no-inspect', '--no-open'], { cwd: home, env });
+  const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
+  t.after(async () => {
+    child.kill('SIGKILL');
+    await closed;
+    rmSync(home, { force: true, recursive: true });
+  });
+  const url = await new Promise<string>((resolve, reject) => {
+    let log = '';
+    const timeout = setTimeout(() => reject(new Error(`vb serve did not start:\n${log}`)), 10_000);
+    void closed.then(() => { clearTimeout(timeout); reject(new Error(`vb serve exited:\n${log}`)); });
+    child.once('error', reject);
+    const scan = (data: string) => {
+      log += data;
+      const match = log.match(/http:\/\/127\.0\.0\.1:[1-9]\d*\/api\/board/);
+      if (match) { clearTimeout(timeout); resolve(match[0]); }
+    };
+    child.stdout.setEncoding('utf8').on('data', scan);
+    child.stderr.setEncoding('utf8').on('data', scan);
+  });
+
+  // Saving and launching vb must agree on HOME/.config even when the caller
+  // supplies an invalid relative XDG path. vb's native claim files live here too.
+  const clientEnv = { ...env, XDG_CONFIG_HOME: 'relative-config', BOARD_TOKEN: 'bad-env-token', BOARD_PROFILE: 'wrong-profile' };
+  saveEndpoint(url, clientEnv);
+  const a = 'test-session-a';
+  const b = 'test-session-b';
+  const call = (id: string, input: BoardInput) => runBoard(input, id, undefined, clientEnv);
+  for (const id of [a, b]) {
+    const status = await call(id, { action: 'status' });
+    assert(status.startsWith(`${url} (saved)\n`));
+    assert(status.includes(sessionProfile(id)));
+    assert(status.includes('vb serve'));
+  }
+
+  const channel = 'omp/task-race';
+  await call(a, { action: 'create', channel });
+  const text = '--claim --help\nA single task to race for';
+  const created = JSON.parse(await call(a, { action: 'task_create', channel, text }));
+  const taskId: string = created.task.id;
+  assert.match(taskId, /^[1-9]\d*$/);
+  assert.equal(created.task.text, text);
+  assert.equal(created.task.task.state, 'ready');
+  const ready = JSON.parse(await call(b, { action: 'task_list', channel, state: 'ready' }));
+  assert.deepEqual(ready.tasks.map((row: { message: { id: string } }) => row.message.id), [taskId]);
+
+  const race = await Promise.all([a, b].map(async id => ({
+    id, response: JSON.parse(await call(id, { action: 'task_claim', channel, leaseSeconds: 60 })),
+  })));
+  const wins = race.filter(({ response }) => response.claim !== undefined);
+  assert.equal(wins.length, 1, 'exactly one session must receive a claim');
+  const [{ id: winner, response: first }] = wins;
+  const loser = winner === a ? b : a;
+  assert.deepEqual(race.find(({ id }) => id === loser)?.response, { outcome: 'nothing_ready' });
+  assert.equal(first.task.id, taskId);
+  assert.equal(first.task.task.state, 'claimed');
+  assert(first.task.task.claim.actor.endsWith(`+${sessionProfile(winner)}`));
+  assert.deepEqual(Object.keys(first.claim).sort(), ['epoch', 'until']);
+  assert.deepEqual(Object.keys(first.task.task.claim).sort(), ['actor', 'until']);
+  await assert.rejects(call(loser, { action: 'task_claim', taskId }), /task_claimed/);
+
+  const forbidden: BoardInput[] = [
+    { action: 'task_renew', taskId }, { action: 'task_release', taskId },
+    { action: 'task_complete', taskId }, { action: 'task_fail', taskId, reason: 'not my task' },
+  ];
+  for (const action of forbidden) await assert.rejects(call(loser, action), /claim_not_held/);
+
+  const renewed = JSON.parse(await call(winner, { action: 'task_renew', taskId, leaseSeconds: 120 }));
+  assert.equal(renewed.claim.epoch, first.claim.epoch);
+  assert(Date.parse(renewed.claim.until) > Date.parse(first.claim.until));
+  const released = JSON.parse(await call(winner, { action: 'task_release', taskId }));
+  assert.equal(released.task.task.state, 'ready');
+
+  const next = JSON.parse(await call(loser, { action: 'task_claim', taskId: `#${taskId}` }));
+  assert(next.claim.epoch > first.claim.epoch);
+  assert(next.task.task.claim.actor.endsWith(`+${sessionProfile(loser)}`));
+  await assert.rejects(call(winner, { action: 'task_complete', taskId }), /claim_not_held/);
+  const completed = JSON.parse(await call(loser, { action: 'task_complete', taskId, result: '--help' }));
+  assert.equal(completed.task.task.state, 'completed');
+  assert.equal(completed.task.task.result, '--help');
+  await assert.rejects(call(loser, { action: 'task_release', taskId }), /claim_not_held/);
+
+  const another = JSON.parse(await call(a, { action: 'task_create', channel, text: 'Task that fails' }));
+  await call(b, { action: 'task_claim', taskId: another.task.id });
+  const failed = JSON.parse(await call(b, { action: 'task_fail', taskId: another.task.id, reason: '--json' }));
+  assert.equal(failed.task.task.state, 'failed');
+  assert.equal(failed.task.task.reason, '--json');
+  const open = JSON.parse(await call(a, { action: 'task_list', channel }));
+  assert.deepEqual(open.tasks, []);
+
+  // JSON escaping can make an otherwise valid body exceed the tool's output
+  // limit. A compact result must still identify which task was claimed, until when.
+  const large = JSON.parse(await call(a, { action: 'task_create', channel, text: '\\'.repeat(8000) }));
+  assert.equal(large.truncated, true);
+  const page = JSON.parse(await call(b, { action: 'task_list', channel }));
+  assert.equal(page.truncated, true);
+  assert.equal(page.tasks[0].message.id, large.task.id);
+  const claim = JSON.parse(await call(b, { action: 'task_claim', channel }));
+  assert.equal(claim.truncated, true);
+  assert.equal(claim.task.id, large.task.id);
+  assert.equal(claim.task.task.state, 'claimed');
+  assert(Date.parse(claim.claim.until) > Date.now());
+  await call(b, { action: 'task_complete', taskId: large.task.id });
 });
