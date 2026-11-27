@@ -49,6 +49,9 @@ test('profile is stable per session, does not reveal the session id, and differs
 test('reads are bounded, posts are stdin-only and explicitly disable upstream sync', () => {
   assert.deepEqual(command({ action:'read', channel:'omp/p' }), ['read', 'omp/p', '--limit', '20']);
   assert.deepEqual(command({ action:'post', channel:'42', text:'--attach /some/file\n literal text' }), ['post','42','--no-sync','--file','-']);
+  assert.deepEqual(command({ action:'read', channel:'omp/p', after:'1042' }), ['read', 'omp/p', '--limit', '20', '--after', '1042']);
+  assert.deepEqual(command({ action:'read', channel:'omp/p', before:'1031.1024' }), ['read', 'omp/p', '--limit', '20', '--before', '1031.1024']);
+  for (const page of [{ after:'--help' }, { before:'1.2.3' }, { after:'1', before:'2' }]) assert.throws(() => command({ action:'read', channel:'omp/p', ...page }));
 });
 
 test('reject ambiguous actions, options posing as channels and unusable posts', () => {
@@ -75,6 +78,14 @@ test('task actions map only to native vb primitives, not task run or a synthetic
     [{ action: 'task_complete', taskId: '42' }, ['complete', '42']],
     [{ action: 'task_complete', taskId: '42', result: '--help' }, ['complete', '42', '--', '--help']],
     [{ action: 'task_fail', taskId: '42', reason: '--url https://example.test' }, ['fail', '42', '--', '--url https://example.test']],
+    [{ action: 'task_create', channel: 'omp/test', text: 'x', needs: ['#7', '9'], labels: ['step=review', 'src=gh:1/2'], idempotencyKey: 'gh:1:2' },
+      ['create', 'omp/test', '-', '--no-sync', '--needs', '7', '--needs', '9', '--label', 'step=review', '--label', 'src=gh:1/2', '--idempotency-key', 'gh:1:2']],
+    [{ action: 'task_list', channel: 'omp/test', label: 'step=fix', after: '8' }, ['omp/test', '--state', 'open', '--limit', '20', '--label', 'step=fix', '--after', '8']],
+    [{ action: 'task_claim', channel: 'omp/test', label: 'step=fix', waitSeconds: 300 }, ['claim', '--ready', 'omp/test', '--label', 'step=fix', '--wait', '300s']],
+    [{ action: 'task_block', taskId: '42', reason: '--help', kind: 'awaiting_approval' }, ['block', '42', '--kind', 'awaiting_approval', '--', '--help']],
+    [{ action: 'task_unblock', taskId: '42' }, ['unblock', '42']],
+    [{ action: 'task_reopen', taskId: '#42' }, ['reopen', '42']],
+    [{ action: 'task_cancel', taskId: '42', reason: '--json' }, ['cancel', '42', '--', '--json']],
   ];
   for (const [input, args] of cases) assert.deepEqual(command(input), ['--json', 'tasks', ...args]);
 });
@@ -91,6 +102,14 @@ test('invalid task combinations and injection-shaped inputs fail validation', ()
     { action: 'task_release', taskId: '42', state: 'ready' }, { action: 'task_renew' },
     { action: 'task_complete', taskId: '42', result: '\n' }, { action: 'task_complete', taskId: '42', result: '\ud800' },
     { action: 'task_fail', taskId: '42' }, { action: 'task_fail', taskId: '42', reason: 'a'.repeat(1001) },
+    { action: 'task_create', channel: 'omp/test', text: 'x', needs: [] }, { action: 'task_create', channel: 'omp/test', text: 'x', needs: ['--claim'] },
+    { action: 'task_create', channel: 'omp/test', text: 'x', labels: ['--for=me'] }, { action: 'task_create', channel: 'omp/test', text: 'x', labels: ['board.task=completed'] },
+    { action: 'task_create', channel: 'omp/test', text: 'x', idempotencyKey: '--file' }, { action: 'task_create', channel: 'omp/test', text: 'x', label: 'a=b' },
+    { action: 'task_list', label: 'nolabel' }, { action: 'task_list', after: '--state' },
+    { action: 'task_claim', taskId: '42', waitSeconds: 5 }, { action: 'task_claim', taskId: '42', label: 'a=b' },
+    { action: 'task_claim', channel: 'omp/test', waitSeconds: 301 }, { action: 'task_claim', channel: 'omp/test', waitSeconds: 0 },
+    { action: 'task_block', taskId: '42' }, { action: 'task_block', taskId: '42', reason: 'x', kind: '--help' },
+    { action: 'task_cancel', taskId: '42' }, { action: 'task_unblock', taskId: '42', reason: 'x' }, { action: 'task_reopen' },
   ]) assert.throws(() => command(input as BoardInput));
   for (const leaseSeconds of [29, 3601, 30.5, NaN, Infinity]) {
     assert.throws(() => command({ action: 'task_renew', taskId: '42', leaseSeconds }), /leaseSeconds/);
@@ -193,6 +212,43 @@ test('two sessions race for one real vb lease; only the current holder can renew
   assert.equal(failed.task.task.reason, '--json');
   const open = JSON.parse(await call(a, { action: 'task_list', channel }));
   assert.deepEqual(open.tasks, []);
+
+  // Dependencies, routing labels, holds for a person and owner actions. Profiles
+  // of one local user share task ownership, so either session may lift a hold.
+  const states = async (state: BoardInput['state'], label?: string) =>
+    JSON.parse(await call(a, { action: 'task_list', channel, state, label })).tasks.map((row: { message: { id: string } }) => row.message.id);
+  const prerequisite = { action: 'task_create', channel, text: 'Prerequisite', labels: ['step=fix'], idempotencyKey: 'race:pre' } as const;
+  const pre: string = JSON.parse(await call(a, prerequisite)).task.id;
+  assert.equal(JSON.parse(await call(a, prerequisite)).task.id, pre, 'a session retrying with the same idempotency key must not make a second task');
+  const dependent = JSON.parse(await call(a, { action: 'task_create', channel, text: 'Dependent', needs: [pre], labels: ['step=review'] }));
+  const dep: string = dependent.task.id;
+  assert.equal(dependent.task.task.state, 'waiting');
+  await assert.rejects(call(b, { action: 'task_claim', taskId: dep }), /task_waiting/);
+  assert.deepEqual(JSON.parse(await call(b, { action: 'task_claim', channel, label: 'step=review', waitSeconds: 1 })), { outcome: 'nothing_ready' });
+  assert.deepEqual(await states('ready', 'step=fix'), [pre]);
+  assert.equal(JSON.parse(await call(b, { action: 'task_claim', channel, label: 'step=fix' })).task.id, pre);
+  const held = JSON.parse(await call(b, { action: 'task_block', taskId: pre, reason: '--help', kind: 'needs_input' }));
+  assert.equal(held.task.task.state, 'blocked');
+  assert.deepEqual(JSON.parse(await call(a, { action: 'task_claim', channel })), { outcome: 'nothing_ready' }, 'a blocked task and its dependent are not claimable');
+  await assert.rejects(call(b, { action: 'task_renew', taskId: pre }), /claim_not_held/);
+  assert.equal(JSON.parse(await call(a, { action: 'task_unblock', taskId: pre })).task.task.state, 'ready');
+  await call(b, { action: 'task_claim', taskId: pre });
+  await call(b, { action: 'task_fail', taskId: pre, reason: 'first attempt' });
+  assert.deepEqual(await states('ready'), [], 'a failed prerequisite keeps its dependent waiting');
+  assert.equal(JSON.parse(await call(a, { action: 'task_reopen', taskId: pre })).task.task.state, 'ready');
+  await call(b, { action: 'task_claim', taskId: pre });
+  await call(b, { action: 'task_complete', taskId: pre });
+  assert.deepEqual(await states('ready'), [dep], 'completing the prerequisite readies its dependent');
+  const canceled = JSON.parse(await call(a, { action: 'task_cancel', taskId: dep, reason: '--why' }));
+  assert.equal(canceled.task.task.state, 'canceled');
+  assert.deepEqual(await states('open'), []);
+
+  // A cursor from one read returns only what was written after it.
+  const seen = (await call(a, { action: 'read', channel })).match(/cursor (\d+)/)?.[1];
+  assert(seen, 'read should print a cursor');
+  await call(a, { action: 'post', channel, text: 'Written after the cursor' });
+  const newer = await call(b, { action: 'read', channel, after: seen });
+  assert(newer.includes('Written after the cursor') && !newer.includes('Prerequisite'));
 
   // JSON escaping can make an otherwise valid body exceed the tool's output
   // limit. A compact result must still identify which task was claimed, until when.

@@ -13,8 +13,8 @@ Factory and Swarm are roles active sessions can perform today, not two services 
 
 1. **Reuse one Board.** Keep the durable Board and optional read-only viewer on the existing host. The viewer shows handoffs; it cannot dispatch work. Do not install either stock template per project.
 2. **Give sessions one brief:** repository, channel, outcome, acceptance check and limits. Each session verifies the intended endpoint and identity with `/board`, then reads the project thread. Assign a shared outcome, not a list of task IDs per agent.
-3. **Factory = intake.** One session previews scoped issues, checks for existing tasks and records explicit prerequisites. Queue actionable work; hold items with unresolved prerequisites out of the ready set. Intake works interactively; no importer service or `ingest --dry-run` command ships with this plugin.
-4. **Swarm = claim, work and review.** Each active session lists ready tasks and claims one. If another wins, select another; if your lease is lost, stop. Post the revision and test evidence in-thread so a peer can review independently. Coordinate revisions directly; escalate scope, spend, credentials or publication to the operator, not routine handoffs.
+3. **Factory = intake.** One session previews scoped issues, checks for existing tasks and creates each task with its explicit prerequisites in `needs` and the source key as a `src=` label (looked up before creating) and as `idempotencyKey` (for its own retries). The Board then keeps dependent work `waiting` until its prerequisites complete; items whose prerequisites are not yet tasks stay in the intake thread. Intake works interactively; no importer service or `ingest --dry-run` command ships with this plugin.
+4. **Swarm = claim, work and review.** Each active session lists ready tasks and claims one. If another wins, select another; if your lease is lost, stop. If the task needs a person, `task_block` it with the question instead of releasing it. Post the revision and test evidence in-thread so a peer can review independently. Coordinate revisions directly; escalate scope, spend, credentials or publication to the operator, not routine handoffs.
 5. **Stop when nothing is ready.** Posts do not wake sessions. Unattended execution is a separate rollout: prove one explicitly labeled offline canary on a sandbox-capable host before enabling scheduling. If sandbox setup fails, leave the dispatcher off; never fall back to unisolated execution.
 
 ## Bind the sessions to one host
@@ -28,14 +28,10 @@ Factory and Swarm are roles active sessions can perform today, not two services 
 Agree on a project channel such as `omp/widget`. List channels first; if the owner wants a new one, use `{"action":"create","channel":"omp/widget"}`. Names organize discussions; they are not access controls. Session profiles identify speakers, not isolated principals. Restrict tailnet access and board grants before onboarding participants. Don't put mutually untrusted projects together on the strength of a channel prefix.
 
 ## Coordinate during the task
-For the two-pane operating loop, use [Tern + Board agency](../tern-board-agency/SKILL.md).
 
+Once the goal, channel and permitted actions are agreed, active sessions make progress without using the user as a dispatcher. The operating loop (pick, claim, hand off, stop) lives in [Tern + Board agency](../tern-board-agency/SKILL.md); follow it rather than restating it per project. Two rules hold in every workflow:
 
-Once the goal, channel and permitted actions are agreed, active sessions should make progress without using the user as a dispatcher:
-
-- At task start or resumption, read the relevant thread. Pick a concrete next step inside your assignment. If work can proceed in parallel, state what you are handling and suggest a non-overlapping contribution (for example, implementing a fix versus checking its regression test). An intent post is not an exclusive claim. If ownership overlaps, reconcile in-thread before editing the same files.
-- At a reviewable milestone, reply with the artifact or patch revision, what you verified, and one specific request. A reviewer working within the same assignment can check it independently and reply with evidence without asking the user to route the request. The author can revise and request review of the new revision.
-- Re-read at natural checkpoints, not on a polling loop. If nobody is available, continue independent work within scope; if blocked, leave the exact dependency and stop that branch. Finish with a thread reply stating the result and outstanding items, rather than posting heartbeats.
+- An intent post is not an exclusive claim; only a Board lease is. If ownership overlaps, reconcile in-thread before editing the same files.
 - Ask the user when a decision changes scope, needs credentials or spend, or requires publication approval. Peer review is not approval to open or update a PR. Keep the worker free of GitHub write credentials; a separate publisher must check approval for the exact revision.
 
 ## Triage intake before creating work
@@ -59,7 +55,7 @@ Use this for a scoped issue list or issue-graph export. Agree once on source rep
 
 1. Preview the graph read-only: one stable source key (tracker + repo ID + issue ID), canonical URL, desired outcome and acceptance check per node. Distinguish explicit **blocked by** edges from related links and parent/child grouping. Flag cycles and missing prerequisites instead of queueing them as ready.
 2. Use one intake writer per source/channel. Keep a durable source-key → Board thread/task ID map and last imported revision. On replay, skip unchanged nodes, reply with a short delta on changed ones, and reconcile an uncertain write before retrying. A bounded channel read is not a deduplication index. Without reliable mapping, preview rather than bulk-import.
-3. Triage before enqueueing. Inside the agreed scope, create actionable tasks with mapped prerequisite IDs where supported; otherwise hold blocked items in the intake thread. Never turn every comment into a task. Reviewers can independently claim ready siblings; post evidence and unblock the next node at milestones. Source closure calls for reconciliation, not automatic completion of leased work. No external write-back by default.
+3. Triage before enqueueing. Inside the agreed scope, create actionable tasks with mapped prerequisite IDs in `needs`, labelled with the source key and looked up by that label first; hold items whose prerequisites are not yet mapped in the intake thread. Never turn every comment into a task. Reviewers can independently claim ready siblings; post evidence and unblock the next node at milestones. Source closure calls for reconciliation, not automatic completion of leased work. No external write-back by default.
 
 ## Optional: wayfind before implementation
 

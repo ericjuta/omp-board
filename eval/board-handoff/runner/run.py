@@ -69,7 +69,9 @@ def main():
     with (out/'.run.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         state = json.loads((FLOW/'_state.json').read_text()); train = set(state['train_ids'])
-        pilot = a.variant == 'pilot'; ids = set(PILOT) if pilot else train | set(state['test_ids'])
+        holdout = set(state['test_ids'])
+        assert not train & holdout, 'Train and holdout IDs must be disjoint'
+        pilot = a.variant == 'pilot'; ids = set(PILOT) if pilot else train | holdout
         assert set(PILOT) <= train
         if not pilot:
             assert a.model in state['command'].split(), 'Unexpected model for approved command'
@@ -77,6 +79,10 @@ def main():
         results = out/'results.jsonl'; errors = out/'errors.jsonl'
         done = {(v['prompt_id'],v['rep']) for v in read_rows(results)}
         cases = [c for c in json.loads(CASES.read_text()) if c['id'] in ids]; assert len(cases)==len(ids)
+        for case in cases:
+            split = case.get('split')
+            if split is not None:
+                assert split == ('train' if case['id'] in train else 'holdout'), 'Case split disagrees with approved state'
         for rep in range(reps):
             for c in cases:
                 k = (c['id'],rep)

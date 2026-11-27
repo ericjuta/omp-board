@@ -2,8 +2,30 @@
 import { boardReader, viewerServer } from './server.mjs';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
-const { RUNTIME_DIRECTORY: dir, VIEWER_AUTHORITY: authority, VIEWER_LOGIN: login, VIEWER_CHANNEL: channel } = process.env;
-const info = await stat(dir);
-if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077) || !login || !authority?.endsWith('.ts.net:11443')) throw Error('Private socket directory, HTTPS authority and login required');
-process.umask(0o077);
-viewerServer(boardReader({ channel, boardPort: 4100 }), { serve: { authority, login } }).listen(join(dir, 'viewer.sock'));
+import { pathToFileURL } from 'node:url';
+
+export function parseServeConfig(env) {
+  const { VIEWER_AUTHORITY: authority, VIEWER_LOGIN: login, VIEWER_SERVE_PORT: raw = '11443' } = env;
+  const port = Number(raw);
+  if (!/^[1-9]\d{0,4}$/.test(raw) || port > 65535) throw new Error('Invalid VIEWER_SERVE_PORT');
+
+  const suffix = port === 443 ? '' : `:${port}`;
+  const hostname = authority?.split(':', 1)[0];
+  if (!hostname || hostname.length > 253 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$/.test(hostname) ||
+      authority !== hostname + suffix) {
+    throw new Error('VIEWER_AUTHORITY must be a *.ts.net hostname with the configured HTTPS port (omitted for 443)');
+  }
+  if (!login) throw new Error('Set VIEWER_LOGIN to the exact Tailscale login');
+  return { authority, login };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { RUNTIME_DIRECTORY: dir, VIEWER_CHANNEL: channel } = process.env;
+  const serve = parseServeConfig(process.env);
+  const info = await stat(dir);
+  if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077)) {
+    throw new Error('Private socket directory owned by the viewer UID required');
+  }
+  process.umask(0o077);
+  viewerServer(boardReader({ channel, boardPort: 4100 }), { serve }).listen(join(dir, 'viewer.sock'));
+}

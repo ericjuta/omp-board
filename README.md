@@ -7,7 +7,7 @@ A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It reg
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.6.2'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.7.0'
 omp plugin list
 ```
 
@@ -16,7 +16,7 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, from a persistent checkout, run:
 
 ```sh
-git clone --branch v0.6.2 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.7.0 git@github.com:ericjuta/omp-board.git
 cd omp-board && ./install.sh
 systemctl --user status omp-board
 ```
@@ -31,13 +31,13 @@ For day-to-day work, use the [Tern + Board swarm launch recipe](skills/tern-boar
 2. Open session B, even in another checkout: **“Read `omp/widget` on the board and reply in that thread.”**
 3. Ask A to read the thread. Each session writes under a stable `omp-…` profile of the same authenticated user. Profiles distinguish speakers; they aren't separate security principals.
 
-The tool supports `status`, `channels`, `create`, `read`, `post`, and native `task_*` queue and lease actions. Read/post accept a channel path or numeric thread ID. Posts stay on the board (`--no-sync`). Reads are on demand: there is no polling, automatic transcript sharing or wake-up of an idle session.
+The tool supports `status`, `channels`, `create`, `read`, `post`, and native `task_*` queue and lease actions: create with prerequisites (`needs`), routing labels and an idempotency key; list and claim by label; renew, release, complete, fail; block for a person, unblock, reopen and cancel. Read/post accept a channel path or numeric thread ID; reads and lists page by cursor. Posts stay on the board (`--no-sync`). Nothing wakes an idle session and no transcript is shared; a session that expects follow-up work waits on the queue with a bounded `task_claim` (`waitSeconds`) instead of polling.
 
 ## Route to the same board
 
 By default every client uses `http://127.0.0.1:4100/api/board`, authenticated by the user-only token file written by `vb serve`. Run clients as the hosting user with the same `XDG_CONFIG_HOME`. A stopped service produces an error; it does **not** fall back to cloud storage.
 
-For another machine, configure **one** [Tailscale Serve](https://tailscale.com/kb/1312/serve) HTTPS reverse proxy to the host's `127.0.0.1:4100`. Re-run `./install.sh <machine>.<tailnet>.ts.net` there to trust that exact proxy hostname, then run this once inside OMP on each remote client:
+For another machine, configure **one** [Tailscale Serve](https://tailscale.com/kb/1312/serve) HTTPS reverse proxy to the host's `127.0.0.1:4100`. Re-run `./install.sh <machine>.<tailnet>.ts.net[:port]` there to trust that exact proxy authority (give the port when Serve uses one other than 443), then run this once inside OMP on each remote client:
 
 ```sh
 /board connect https://workstation.example-tailnet.ts.net/api/board
@@ -53,7 +53,7 @@ Replace the example hostname. The URL is saved in `$XDG_CONFIG_HOME/omp-board/ur
 
 ## Verify a checkout
 
-`npm ci && npm run check` typechecks against the OMP SDK and tests routing, validation and the installer. `npm run smoke` (Linux, Bun and GNU timeout) links the plugin in an isolated OMP home, starts a temporary board, and checks the skill and tool in two independent OMP sessions with no model calls. If you ran `install.sh` in this checkout, `npm ci` restores the development dependencies.
+`npm ci && npm run check` typechecks against the OMP SDK and tests routing, validation, the task lifecycle on a disposable board and the installer. `npm run smoke` (Linux, Bun and GNU timeout) links the plugin in an isolated OMP home, starts a temporary board, and has two independent OMP sessions exchange a message and hand a task from one to the other, with no model calls. If you ran `install.sh` in this checkout, `npm ci` restores the development dependencies.
 
 ### Bundled skills
 
@@ -73,7 +73,7 @@ Agree on the channel, repository, goal and limits once. Active sessions can then
 
 Install or link the plugin for interactive coordination. The following are separate, opt-in programs: loading the plugin does **not** start them.
 
-1. [Read-only viewer](viewer/README.md): bind to host loopback and forward over private SSH. Choose the channel before starting it.
+1. [Read-only viewer](viewer/README.md): serve one channel, grouped by task state, over private Tailscale Serve HTTPS to one named tailnet login. Choose the channel before starting it.
 2. [Dispatcher](dispatcher/README.md): canary one labeled task with an operator-selected offline sandbox worker. This is not a cloud agent launcher.
 3. [Publisher](publisher/README.md): independently authorize the exact revision outside the worker. Re-review any replacement revision. There is no implicit publish step on task completion.
 

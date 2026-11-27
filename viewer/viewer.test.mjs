@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { runInNewContext } from 'node:vm';
 import { boardReader, viewerServer } from './server.mjs';
+import { parseServeConfig } from './serve-socket.mjs';
 
 const host = '127.0.0.1';
 const exec = promisify(execFile);
@@ -62,7 +63,85 @@ test('only local, same-origin GET routes; concurrent tabs share success and fail
   assert.equal(reads, 2);
 });
 
-test('browser logic renders message text literally and keeps the last read on outage', async () => {
+const serveHost = 'viewer.example.ts.net';
+const serveLogin = 'viewer@example.com';
+function serveStatus(options, headers) {
+  return new Promise((resolve, reject) => {
+    httpGet({ ...options, path: '/api/live', headers, agent: false }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    }).on('error', reject);
+  });
+}
+
+for (const [label, port, suffix] of [['default', undefined, ':11443'], ['custom', '8443', ':8443'], ['standard HTTPS', '443', '']]) {
+  test(`Tailscale Serve on the ${label} port checks login, authority and browser origin before reading`, async t => {
+    const authority = serveHost + suffix;
+    const serve = parseServeConfig({ VIEWER_AUTHORITY: authority, VIEWER_LOGIN: serveLogin, VIEWER_SERVE_PORT: port });
+    const dir = await mkdtemp(join(tmpdir(), 'viewer-serve-'));
+    const socketPath = join(dir, 'viewer.sock');
+    let reads = 0;
+    const reader = () => { reads++; return { messages: [], tasks: [] }; };
+    const server = viewerServer(reader, { serve, refreshMs: 0 }).listen(socketPath);
+    t.after(async () => {
+      await new Promise(resolve => server.close(resolve));
+      await rm(dir, { recursive: true, force: true });
+    });
+    await once(server, 'listening');
+    const request = headers => serveStatus({ socketPath }, headers);
+    const headers = { Host: authority, Origin: `https://${authority}`, 'Sec-Fetch-Site': 'same-origin' };
+    const authenticated = { ...headers, 'Tailscale-User-Login': serveLogin };
+    const wrongAuthority = `${serveHost}:${port === '8443' ? 11443 : 8443}`;
+    for (const [reason, invalid] of [
+      ['wrong login', { ...authenticated, 'Tailscale-User-Login': 'Viewer@example.com' }],
+      ['missing login', headers],
+      ['missing login with proxy Host', { ...headers, Host: 'localhost' }],
+      ['wrong port', { ...authenticated, Host: wrongAuthority }],
+      ['non-tailnet host', { ...authenticated, Host: `viewer.example.com${suffix}` }],
+      ['cross-site Origin', { ...authenticated, Origin: 'https://elsewhere.example' }],
+      ['wrong Origin port', { ...authenticated, Origin: `https://${wrongAuthority}` }],
+      ['cross-site Sec-Fetch-Site', { ...authenticated, 'Sec-Fetch-Site': 'cross-site' }],
+      ['proxy Host is not an allowed Origin', { ...authenticated, Host: 'localhost', Origin: 'https://localhost' }],
+    ]) {
+      assert.equal(await request(invalid), 403, reason);
+      assert.equal(reads, 0, reason);
+    }
+    assert.equal(await request(authenticated), 200);
+    assert.equal(await request({ ...authenticated, Host: 'localhost' }), 200, 'Serve may rewrite Host for Unix sockets');
+    assert.equal(reads, 2);
+  });
+}
+
+test('Tailscale Serve identity headers are not trusted over TCP', async t => {
+  let reads = 0;
+  const serve = parseServeConfig({ VIEWER_AUTHORITY: `${serveHost}:11443`, VIEWER_LOGIN: serveLogin });
+  const base = await start(t, () => { reads++; }, { serve });
+  const status = await serveStatus({ hostname: host, port: new URL(base).port }, {
+    Host: serve.authority, Origin: `https://${serve.authority}`, 'Tailscale-User-Login': serveLogin,
+  });
+  assert.equal(status, 403);
+  assert.equal(reads, 0);
+});
+
+test('Tailscale Serve configuration requires the exact HTTPS authority, valid port and login', () => {
+  const env = { VIEWER_AUTHORITY: `${serveHost}:11443`, VIEWER_LOGIN: serveLogin };
+  assert.deepEqual(parseServeConfig(env), { authority: env.VIEWER_AUTHORITY, login: serveLogin });
+  for (const port of ['1', '65535']) {
+    const authority = `${serveHost}:${port}`;
+    assert.deepEqual(parseServeConfig({ ...env, VIEWER_SERVE_PORT: port, VIEWER_AUTHORITY: authority }), { authority, login: serveLogin });
+  }
+  for (const port of ['', '0', '65536', '-1', '1.5', '1e3', ' 443']) {
+    assert.throws(() => parseServeConfig({ ...env, VIEWER_SERVE_PORT: port }), /VIEWER_SERVE_PORT/);
+  }
+  for (const authority of [undefined, serveHost, `${serveHost}:8443`, 'ts.net:11443', 'viewer.example.com:11443',
+    `https://${serveHost}:11443`, `${serveHost}:11443/path`, `user@${serveHost}:11443`]) {
+    assert.throws(() => parseServeConfig({ ...env, VIEWER_AUTHORITY: authority }), /VIEWER_AUTHORITY/);
+  }
+  assert.throws(() => parseServeConfig({ ...env, VIEWER_SERVE_PORT: '443', VIEWER_AUTHORITY: `${serveHost}:443` }), /VIEWER_AUTHORITY/);
+  assert.throws(() => parseServeConfig({ ...env, VIEWER_LOGIN: '' }), /VIEWER_LOGIN/);
+});
+
+test('browser logic groups tasks, renders text literally and keeps the last read on outage', async () => {
   const elements = new Map();
   const node = () => ({ textContent: '', append(...children) { this.children = children; },
     replaceChildren(...children) { this.children = children; } });
@@ -85,15 +164,32 @@ test('browser logic renders message text literally and keeps the last read on ou
   assert.equal(text.textContent, markup);
   assert.match(meta.textContent, /Reply to #11/);
   assert.equal(get('tasks').children[0].textContent, 'No open tasks.');
+  const leaseUntil = '2030-01-02T03:04:05.000Z';
+  snapshot.tasks = [
+    { ...entry, state: 'blocked' }, { ...entry, state: 'ready', text: 'first ready' },
+    { ...entry, state: 'waiting' }, { ...entry, state: 'claimed', leaseUntil },
+    { ...entry, state: 'ready', text: 'second ready' },
+  ];
+  await timers.shift()();
+  const headings = () => get('tasks').children.map(group => group.children[0].textContent);
+  assert.deepEqual(headings(), ['ready (2)', 'claimed (1)', 'waiting (1)', 'blocked (1)']);
+  const groups = get('tasks').children;
+  assert.deepEqual(groups[0].children[1].children.map(item => item.children[1].textContent), ['first ready', 'second ready']);
+  const [claimMeta, claimText] = groups[1].children[1].children[0].children;
+  assert.ok(claimMeta.textContent.includes(`Lease expires: ${new Date(leaseUntil).toLocaleString()}`));
+  assert.equal(claimText.textContent, markup);
   offline = true;
   await timers.shift()();
   assert.match(get('status').textContent, /showing last successful read/);
   assert.equal(get('activity').children[0].children[1], text);
+  assert.equal(get('tasks').children, groups);
   offline = false;
   snapshot.messages = [];
+  snapshot.tasks = snapshot.tasks.filter(task => task.state !== 'waiting');
   await timers.shift()();
   assert.match(get('status').textContent, /^Live/);
   assert.equal(get('activity').children[0].textContent, 'No messages yet.');
+  assert.deepEqual(headings(), ['ready (2)', 'claimed (1)', 'blocked (1)']);
 });
 
 test('pinned disposable Board: task and handoffs appear, other channels and secrets do not', { timeout: 20_000 }, async t => {
@@ -134,6 +230,15 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   assert.deepEqual(data.messages.map(m => m.text), ['verify handoff', 'review reply', 'handoff <script>not HTML</script>']);
   assert.equal(data.messages[1].replyTo, id);
   assert.equal(data.tasks[0].state, 'ready');
+  assert.ok(!Object.hasOwn(data.tasks[0], 'leaseUntil'));
+
+  const claimed = JSON.parse(await command('--json', '--as', 'private-claim-holder', 'tasks', 'claim', data.tasks[0].id, '--lease', '5m'));
+  const claimedResponse = await read();
+  const claimedRaw = await claimedResponse.text();
+  assert.equal(claimedResponse.status, 200, claimedRaw);
+  assert.doesNotMatch(claimedRaw, /other channel content|private-claim-holder|"token"|"attachments"|"claim"|"actor"|"owner"/);
+  const [task] = JSON.parse(claimedRaw).tasks;
+  assert.deepEqual(task, { ...data.tasks[0], state: 'claimed', leaseUntil: claimed.claim.until });
   await stop();
   assert.equal((await read()).status, 503);
 });

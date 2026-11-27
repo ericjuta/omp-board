@@ -4,13 +4,15 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./install.sh [<machine>.<tailnet>.ts.net]
+Usage: ./install.sh [<machine>.<tailnet>.ts.net[:port]]
 
 Run as the account that will host the board, with Node >=22.18, npm, and
 an available systemd user manager. Re-run to apply a checkout update or
 configuration change; this restarts the service. Omit the hostname for
-local-only use. OMP_BOARD_DIR overrides the persistent data directory
-(default: $HOME/.local/share/omp-board).
+local-only use. The optional port is the Tailscale Serve HTTPS port
+(1-65535, digits only; omit it or use 443 for default HTTPS).
+OMP_BOARD_DIR overrides the persistent data directory (default:
+$HOME/.local/share/omp-board).
 
 To keep the service running after logout, optionally run
 `loginctl enable-linger` separately (may require administrator approval).
@@ -24,11 +26,23 @@ if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then
   exit 0
 fi
 [[ $# -le 1 ]] || { usage >&2; exit 2; }
-tailnet=${1-}
-# Pass only a DNS hostname (not a URL, port, or additional argument).
-label='[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
-if [[ $# == 1 && ! $tailnet =~ ^$label\.$label\.ts\.net$ ]]; then
-  die 'expected a tailnet hostname like <machine>.<tailnet>.ts.net'
+tailnet=
+if [[ $# == 1 ]]; then
+  # Pass a DNS hostname with an optional HTTPS port, not a URL.
+  tailnet=${1%%:*}
+  label='[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
+  [[ $tailnet =~ ^$label\.$label\.ts\.net$ ]] ||
+    die 'expected a tailnet hostname like <machine>.<tailnet>.ts.net[:port]'
+  if [[ $1 == *:* ]]; then
+    port=${1#*:}
+    # Strip leading zeros and bound the length before doing arithmetic.
+    [[ $port =~ ^0*([1-9][0-9]{0,4})$ ]] && (( BASH_REMATCH[1] <= 65535 )) ||
+      die 'expected a tailnet HTTPS port from 1 to 65535 (digits only)'
+    port=${BASH_REMATCH[1]}
+    if [[ $port != 443 ]]; then
+      tailnet+=:$port
+    fi
+  fi
 fi
 
 installer=$(realpath -e -- "${BASH_SOURCE[0]}") || die 'could not resolve the installer path'
@@ -95,6 +109,7 @@ EOF
   printf 'ExecStart=:%s %s serve --dir %s --port 4100 --no-open --no-inspect' \
     "$(unit_word "$node_bin")" "$(unit_word "$vb")" "$(unit_word "$board_dir")"
   if [[ -n $tailnet ]]; then
+    # vb matches the proxy's Host header, including any non-default port.
     printf ' --tailscale %s' "$(unit_word "$tailnet")"
   fi
   printf '\n\n[Install]\nWantedBy=default.target\n'
@@ -113,5 +128,5 @@ printf '\nboard: %s (data in %s)\n' "$url" "$board_dir"
 printf 'check: %q %q --url %q whoami\n' "$node_bin" "$vb" "$url"
 if [[ -n $tailnet ]]; then
   printf 'tailnet: configure Tailscale Serve separately to proxy HTTPS to 127.0.0.1:4100\n'
-  printf '         other machines use BOARD_URL=https://%s/api/board\n' "$tailnet"
+  printf '         on other machines, run /board connect https://%s/api/board inside OMP\n' "$tailnet"
 fi

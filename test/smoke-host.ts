@@ -98,9 +98,11 @@ try {
     const thread = await call({ action: 'post', channel, text: message });
     assert.match(thread, /^[1-9]\d*$/, 'expected a new thread ID');
     // Pass only addressing metadata, not messages or credentials, to the second host.
-    writeFileSync(handoff, JSON.stringify({ thread, writerIdentity: identity }));
+    const review = JSON.parse(await call({ action: 'task_create', channel, text: 'OMP smoke task', labels: ['step=review'] }));
+    assert.equal(review.task.task.state, 'ready');
+    writeFileSync(handoff, JSON.stringify({ thread, writerIdentity: identity, taskId: review.task.id }));
   } else {
-    const { thread, writerIdentity } = JSON.parse(readFileSync(handoff, 'utf8'));
+    const { thread, writerIdentity, taskId } = JSON.parse(readFileSync(handoff, 'utf8'));
     assert.notEqual(identity, writerIdentity, 'hosts should have distinct board identities');
     const channels = await call({ action: 'channels' });
     assert(channels.includes(channel), `writer's channel missing:\n${channels}`);
@@ -109,6 +111,12 @@ try {
     await call({ action: 'post', channel: thread, text: reply });
     const threadContents = await call({ action: 'read', channel: thread });
     assert(threadContents.includes(reply) && threadContents.includes(identity), `reader's reply missing:\n${threadContents}`);
+    // The reader is given the queue, not the task ID: it finds and leases the work itself.
+    const claimed = JSON.parse(await call({ action: 'task_claim', channel, label: 'step=review', waitSeconds: 2 }));
+    assert.equal(claimed.task.id, taskId, 'reader should lease the writer\'s ready task');
+    assert(claimed.task.task.claim.actor.endsWith(`+${identity}`), 'lease should belong to the reader');
+    const done = JSON.parse(await call({ action: 'task_complete', taskId, result: 'smoke verified' }));
+    assert.equal(done.task.task.state, 'completed');
   }
   console.log(`smoke: ${role} discovered the board skill and executed the board tool`);
 } finally {

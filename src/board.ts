@@ -8,7 +8,9 @@ import { dirname, isAbsolute, join } from 'node:path';
 export const actions = [
   'status', 'channels', 'create', 'read', 'post',
   'task_create', 'task_list', 'task_claim', 'task_renew', 'task_release', 'task_complete', 'task_fail',
+  'task_block', 'task_unblock', 'task_reopen', 'task_cancel',
 ] as const;
+export const blockKinds = ['needs_input', 'awaiting_approval'] as const;
 export const taskStates = ['open', 'all', 'waiting', 'ready', 'claimed', 'blocked', 'completed', 'failed', 'canceled'] as const;
 export type BoardInput = {
   action: typeof actions[number];
@@ -19,6 +21,14 @@ export type BoardInput = {
   leaseSeconds?: number;
   result?: string;
   reason?: string;
+  needs?: string[];
+  labels?: string[];
+  idempotencyKey?: string;
+  label?: string;
+  after?: string;
+  before?: string;
+  waitSeconds?: number;
+  kind?: typeof blockKinds[number];
 };
 export const localURL = 'http://127.0.0.1:4100/api/board';
 
@@ -73,9 +83,11 @@ export function sessionProfile(id: string): string {
 }
 
 const fields = {
-  status: [], channels: [], create: ['channel'], read: ['channel'], post: ['channel', 'text'],
-  task_create: ['channel', 'text'], task_list: ['channel', 'state'], task_claim: ['channel', 'taskId', 'leaseSeconds'],
+  status: [], channels: [], create: ['channel'], read: ['channel', 'after', 'before'], post: ['channel', 'text'],
+  task_create: ['channel', 'text', 'needs', 'labels', 'idempotencyKey'], task_list: ['channel', 'state', 'label', 'after'],
+  task_claim: ['channel', 'taskId', 'leaseSeconds', 'label', 'waitSeconds'],
   task_renew: ['taskId', 'leaseSeconds'], task_release: ['taskId'], task_complete: ['taskId', 'result'], task_fail: ['taskId', 'reason'],
+  task_block: ['taskId', 'reason', 'kind'], task_unblock: ['taskId'], task_reopen: ['taskId'], task_cancel: ['taskId', 'reason'],
 } satisfies Record<BoardInput['action'], (keyof Omit<BoardInput, 'action'>)[]>;
 
 function boundedText(value: string | undefined, limit: number, field: string): string {
@@ -103,6 +115,29 @@ function lease(seconds?: number): string[] {
   return ['--lease', `${seconds}s`];
 }
 
+// Labels, keys and cursors are option values. Each starts with an alphanumeric
+// character, so none can be read as another option.
+function label(value: unknown): string {
+  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9_.-]{0,63}=[A-Za-z0-9][A-Za-z0-9_.:\/-]{0,127}$/.test(value) || value.startsWith('board.')) {
+    throw new Error('Expected a label such as step=review; the board. prefix is reserved.');
+  }
+  return value;
+}
+
+function list<T>(values: T[] | undefined, limit: number, field: string): T[] {
+  if (values === undefined) return [];
+  if (!Array.isArray(values) || !values.length || values.length > limit) throw new Error(`${field} takes 1–${limit} entries.`);
+  return values;
+}
+
+function cursor(flag: '--after' | '--before', value: string | undefined): string[] {
+  if (value === undefined) return [];
+  if (typeof value !== 'string' || !/^\d{1,19}(\.\d{1,19})?$/.test(value)) throw new Error(`Expected the cursor an earlier result printed for ${flag.slice(2)}.`);
+  return [flag, value];
+}
+
+export const maxWaitSeconds = 300;
+
 // At the list position these names are CLI verbs, not channel names. Never let
 // a list action become a write (or `tasks run`), even if a channel has that name.
 const taskVerbs = new Set(['create', 'claim', 'run', 'renew', 'release', 'complete', 'fail', 'block', 'unblock', 'reopen', 'assign', 'needs', 'cancel']);
@@ -117,23 +152,43 @@ export function command(input: BoardInput): string[] {
   switch (action) {
     case 'task_create':
       boundedText(text, 8000, 'task_create text');
+      if (input.idempotencyKey !== undefined && (typeof input.idempotencyKey !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(input.idempotencyKey))) {
+        throw new Error('idempotencyKey needs 1–128 letters, digits, dots, colons, dashes or underscores.');
+      }
       // `--file -` would mean a batch plan, not the body of a single task.
-      return ['--json', 'tasks', 'create', taskChannel(channel), '-', '--no-sync'];
+      return ['--json', 'tasks', 'create', taskChannel(channel), '-', '--no-sync',
+        ...list(input.needs, 20, 'needs').flatMap(id => ['--needs', taskID(id)]),
+        ...list(input.labels, 10, 'labels').flatMap(entry => ['--label', label(entry)]),
+        ...(input.idempotencyKey === undefined ? [] : ['--idempotency-key', input.idempotencyKey])];
     case 'task_list': {
       const target = channel === undefined ? [] : [taskChannel(channel)];
       if (target.length && taskVerbs.has(target[0])) throw new Error('This channel name is reserved by vb tasks. Omit channel to list across channels.');
       if (state !== undefined && !taskStates.includes(state)) throw new Error('Invalid task state.');
-      return ['--json', 'tasks', ...target, '--state', state ?? 'open', '--limit', '20'];
+      return ['--json', 'tasks', ...target, '--state', state ?? 'open', '--limit', '20',
+        ...(input.label === undefined ? [] : ['--label', label(input.label)]), ...cursor('--after', input.after)];
     }
-    case 'task_claim':
+    case 'task_claim': {
       if ((taskId === undefined) === (channel === undefined)) throw new Error('task_claim takes either taskId or channel (claim next), not both.');
-      return ['--json', 'tasks', 'claim', ...(taskId === undefined ? ['--ready', taskChannel(channel)] : [taskID(taskId)]), ...lease(leaseSeconds)];
+      const { waitSeconds } = input;
+      if (taskId !== undefined && (input.label !== undefined || waitSeconds !== undefined)) throw new Error('label and waitSeconds apply only when claiming the next ready task in a channel.');
+      if (waitSeconds !== undefined && (!Number.isInteger(waitSeconds) || waitSeconds < 1 || waitSeconds > maxWaitSeconds)) {
+        throw new Error(`waitSeconds must be an integer from 1 to ${maxWaitSeconds}.`);
+      }
+      return ['--json', 'tasks', 'claim', ...(taskId === undefined ? ['--ready', taskChannel(channel)] : [taskID(taskId)]), ...lease(leaseSeconds),
+        ...(input.label === undefined ? [] : ['--label', label(input.label)]), ...(waitSeconds === undefined ? [] : ['--wait', `${waitSeconds}s`])];
+    }
     case 'task_renew': return ['--json', 'tasks', 'renew', taskID(taskId), ...lease(leaseSeconds)];
     case 'task_release': return ['--json', 'tasks', 'release', taskID(taskId)];
     // vb accepts settlement notes only as positionals. End option parsing before
     // passing unrestricted text, so even a note like "--help" stays literal.
     case 'task_complete': return ['--json', 'tasks', 'complete', taskID(taskId), ...(result === undefined ? [] : ['--', boundedText(result, 1000, 'result')])];
     case 'task_fail': return ['--json', 'tasks', 'fail', taskID(taskId), '--', boundedText(reason, 1000, 'reason')];
+    case 'task_block':
+      if (input.kind !== undefined && !blockKinds.includes(input.kind)) throw new Error('Invalid block kind.');
+      return ['--json', 'tasks', 'block', taskID(taskId), ...(input.kind === undefined ? [] : ['--kind', input.kind]), '--', boundedText(reason, 1000, 'reason')];
+    case 'task_unblock': return ['--json', 'tasks', 'unblock', taskID(taskId)];
+    case 'task_reopen': return ['--json', 'tasks', 'reopen', taskID(taskId)];
+    case 'task_cancel': return ['--json', 'tasks', 'cancel', taskID(taskId), '--', boundedText(reason, 1000, 'reason')];
   }
   if (action === 'status' || action === 'channels') {
     return action === 'status' ? ['whoami'] : ['channels', '--limit', '50'];
@@ -145,7 +200,9 @@ export function command(input: BoardInput): string[] {
     case 'create':
       if (/^\d+$/.test(channel)) throw new Error('create requires a named channel.');
       return ['channels', 'create', channel];
-    case 'read': return ['read', channel, '--limit', '20'];
+    case 'read':
+      if (input.after !== undefined && input.before !== undefined) throw new Error('read takes after or before, not both.');
+      return ['read', channel, '--limit', '20', ...cursor('--after', input.after), ...cursor('--before', input.before)];
     case 'post':
       boundedText(text, 8000, 'post text');
       return ['post', channel, '--no-sync', '--file', '-'];
@@ -160,6 +217,7 @@ const taskErrors = {
   task_waiting: 'The task is waiting for its dependencies.',
   task_blocked: 'The task is blocked.',
   task_assigned: 'The task is assigned to another profile.',
+  task_not_owned: 'Only the task owner can do that.',
   not_a_task: 'That thread is not a task.',
   channel_not_found: 'No such task channel.',
   no_tasks: 'This board does not support tasks.',
@@ -205,11 +263,13 @@ export async function runBoard(input: BoardInput, sessionId: string, signal?: Ab
   const task = input.action.startsWith('task_');
   const retry = task && input.action !== 'task_list' ? ' Check task state before retrying.' : input.action === 'post' ? ' Read the thread before retrying.' : '';
   return new Promise((resolve, reject) => {
-    const child = execFile('node', [cli, ...args], { env, cwd: dirname(cli), signal, timeout: 15_000, maxBuffer: 512 * 1024 }, (error, stdout, stderr) => {
+    const timeout = 15_000 + (input.waitSeconds ?? 0) * 1000;
+    const child = execFile('node', [cli, ...args], { env, cwd: dirname(cli), signal, timeout, maxBuffer: 512 * 1024 }, (error, stdout, stderr) => {
       if (signal?.aborted) return reject(new Error(`Board call cancelled.${retry}`));
       if (error) {
         const code = task && typeof error.code === 'number' ? taskFailureReason(stderr) : undefined;
-        if (input.action === 'task_claim' && input.channel !== undefined && code === 'nothing_ready') {
+        // A wait that ran out is the same answer as an empty queue: no claim was made.
+        if (input.action === 'task_claim' && input.channel !== undefined && (code === 'nothing_ready' || code === 'timeout' && input.waitSeconds !== undefined)) {
           return resolve('{"outcome":"nothing_ready"}');
         }
         const reason = error.code === 'ENOENT' ? 'Node not found on PATH.' : error.killed ? 'Call timed out.' : error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'Result too large.' :

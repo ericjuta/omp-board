@@ -45,13 +45,17 @@ async function boundedJson(response) {
 const clip = (value, limit) => typeof value === 'string' ? value.slice(0, limit) : '';
 function project(message) {
   if (typeof message.id !== 'string' || typeof message.text !== 'string') throw new Error('Invalid Board message');
+  const state = clip(message.task?.state, 32);
+  const until = state === 'claimed' ? message.task.claim?.until : undefined;
+  const lease = typeof until === 'string' ? Date.parse(until) : NaN;
   return {
     id: clip(message.id, 128),
     replyTo: clip(message.replyTo ?? message.re, 128),
     author: clip(message.author?.name || message.author?.handle, 160),
     at: clip(message.createdAt, 40),
     text: message.deleted ? '[Deleted]' : message.text.length > 4000 ? `${clip(message.text, 3999)}…` : message.text,
-    state: clip(message.task?.state, 32),
+    state,
+    ...(Number.isFinite(lease) ? { leaseUntil: new Date(lease).toISOString() } : {}),
   };
 }
 
@@ -123,8 +127,9 @@ export function viewerServer(readSnapshot, { refreshMs = REFRESH_MS, serve } = {
       return send(403, 'text/plain', 'Forbidden');
     }
     const { host, origin, 'sec-fetch-site': site } = req.headers;
-    // Serve uses Host: localhost when proxying to a Unix socket.
-    if ((host !== authority && !(serve && host === 'localhost')) || (origin !== undefined && origin !== `${serve ? "https" : "http"}://${authority}`) ||
+    // Serve can rewrite Host to localhost; Origin must still match the external HTTPS authority.
+    const expectedOrigin = `${serve ? 'https' : 'http'}://${authority}`;
+    if ((host !== authority && !(serve && host === 'localhost')) || (origin !== undefined && origin !== expectedOrigin) ||
         (site !== undefined && site !== 'same-origin' && site !== 'none')) {
       return send(403, 'text/plain', 'Forbidden');
     }
