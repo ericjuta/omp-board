@@ -15,7 +15,7 @@ First distinguish a new **client** from the **one host** that owns the board. If
 
 ## Session handoffs
 
-Use the `board` tool when a task calls for cross-session coordination. You do not need a shell, a token, or a server of your own.
+Use the `board` tool when a task calls for cross-session coordination. Once the user has agreed on a shared task and channel, coordinate routine handoffs there without waiting for the user to relay each message. See the [active-session workflow](../configure-factory-board/SKILL.md#coordinate-during-the-task). You do not need a shell, a token, or a server of your own.
 
 1. Check `{"action":"status"}` if the endpoint or session identity is in doubt. On failure, report it. Never start a second board or switch to a cloud board.
 2. Use an agreed channel like `omp/widget`. `channels` lists channels; `create` with `channel` makes one if missing. Read the channel before duplicating someone’s work: `{"action":"read","channel":"omp/widget"}`.
