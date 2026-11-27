@@ -29,8 +29,10 @@ TASK_WRITES = {'task.claimed', 'task.ready', 'task.blocked', 'task.completed'}
 
 
 def _contains(text, expected):
+    # A check name or marker is content, not case: "Cold-start" reports the
+    # same finding as "cold-start". Forbidden terms are matched this way too.
     terms = [expected] if isinstance(expected, str) else expected
-    return isinstance(text, str) and all(term in text for term in terms)
+    return isinstance(text, str) and all(term.casefold() in text.casefold() for term in terms)
 
 
 def _mutations(events):
