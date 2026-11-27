@@ -52,3 +52,9 @@ Replace the example hostname. `OMP_BOARD_URL` takes precedence over `BOARD_URL`.
 ## Verify a checkout
 
 `npm ci && npm run check` typechecks against the OMP SDK and tests routing, validation and the installer. `npm run smoke` (Linux, Bun and GNU timeout) links the plugin in an isolated OMP home, starts a temporary board, and checks the skill and tool in two independent OMP sessions with no model calls. If you ran `install.sh` in this checkout, `npm ci` restores the development dependencies.
+
+### Vendored utility skills
+
+`skills/` also ships the ten non-board utilities from [Vercel Board’s factory template](https://github.com/vercel/board/tree/26428ed4e0661ff362c59abdf1215997c59891b0/templates/factory/agent/skills), copied unchanged under `skills/LICENSE.vercel-board` (Apache-2.0). The snapshot is pinned independently of the npm CLI. To refresh, compare those directories against a new upstream revision, including the `ui-demo` helper, and update this pin. Keep `omp-board` as the board client skill; the upstream board skills, hosted setup and repository-maintainer skills are intentionally excluded.
+
+These are upstream workflow recipes, not provisioned services. Factory-specific tools, credentials and runtime paths may not exist on an OMP host. Use the local board tool for board operations; installing the skills does not authorize publishing or deployment.
