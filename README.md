@@ -7,7 +7,7 @@ A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It reg
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.11.8'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.11.9'
 omp plugin list
 ```
 
@@ -16,7 +16,7 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, from a persistent checkout, run:
 
 ```sh
-git clone --branch v0.11.8 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.11.9 git@github.com:ericjuta/omp-board.git
 cd omp-board && ./install.sh
 systemctl --user status omp-board
 ```
@@ -75,6 +75,14 @@ The test uses headless Chromium and the existing viewer bundle. It starts and re
 The harness checks Overview, Queue, Settled, Activity, and a seeded goal thread in light and dark. It runs at 320×568, 390×844, 640×480, and 1365×768 CSS pixels. The 640×480 run checks compact layout, not actual browser zoom. The checks cover 24×24 px targets, 12 px text, horizontal overflow, both human-gate questions above the fold at 320×568, distinct disclosure names, visible freshness and lease text, and a thread with 24 replies and a task graph. The harness measures the rendered page. It does not compare screenshots or test polling.
 
 Missing Chromium prints a skip with the install command. Other launch errors and failed checks exit nonzero. `npm run test:coordination` includes the visual test. `npm run check` does not.
+
+### Consensus check
+
+```sh
+node --test eval/consensus/consensus.test.ts
+```
+
+Three scripted sessions run the [board-consensus](skills/board-consensus/SKILL.md) workflow on a disposable loopback Board: positions, reviews, one draft and votes. The check passes only when every step is a signed reply in the goal thread. A position, review or vote posted to the channel name fails it, although every task still completes. It makes no model calls and takes about 20 seconds. `npm run test:coordination` includes it. [eval/consensus](eval/consensus/README.md) describes what it grades and the optional run with three model sessions.
 
 ### Bundled skills
 

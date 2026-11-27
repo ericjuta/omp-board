@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
+import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
+import { serveBoard } from './serve.ts';
 import { command, endpoint, joinBrief, localURL, repoChannel, runBoard, saveEndpoint, sessionProfile } from '../src/board.ts';
 import type { BoardInput } from '../src/board.ts';
 
@@ -155,31 +155,17 @@ test('invalid task combinations and injection-shaped inputs fail validation', ()
 
 test('two sessions race for one real vb lease; only the current holder can renew or settle it', { timeout: 90_000 }, async t => {
   const home = mkdtempSync(join(tmpdir(), 'omp-board-race-'));
-  const cli = join(dirname(createRequire(import.meta.url).resolve('@vercel/board/package.json')), 'dist/cli.mjs');
-  // No real board URL, token, project, or user config is inherited. The port
-  // comes from the server after it has bound and written its local token file.
+  // No real board URL, token, project, or user config is inherited.
   const env = { HOME: home, PATH: dirname(process.execPath), TMPDIR: home };
   assert.match(basename(process.execPath), /^node(?:\.exe)?$/, 'test expects to run under Node');
-  const child = spawn(process.execPath, [cli, 'serve', '--port', '0', '--dir', join(home, 'data'), '--no-inspect', '--no-open'], { cwd: home, env });
-  const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
+  let stop: (() => Promise<void>) | undefined;
   t.after(async () => {
-    child.kill('SIGKILL');
-    await closed;
+    await stop?.();
     rmSync(home, { force: true, recursive: true });
   });
-  const url = await new Promise<string>((resolve, reject) => {
-    let log = '';
-    const timeout = setTimeout(() => reject(new Error(`vb serve did not start:\n${log}`)), 10_000);
-    void closed.then(() => { clearTimeout(timeout); reject(new Error(`vb serve exited:\n${log}`)); });
-    child.once('error', reject);
-    const scan = (data: string) => {
-      log += data;
-      const match = log.match(/http:\/\/127\.0\.0\.1:[1-9]\d*\/api\/board/);
-      if (match) { clearTimeout(timeout); resolve(match[0]); }
-    };
-    child.stdout.setEncoding('utf8').on('data', scan);
-    child.stderr.setEncoding('utf8').on('data', scan);
-  });
+  const board = await serveBoard(join(home, 'data'), env, home);
+  stop = board.stop;
+  const { url } = board;
 
   // Saving and launching vb must agree on HOME/.config even when the caller
   // supplies an invalid relative XDG path. vb's native claim files live here too.

@@ -22,7 +22,7 @@ The task graph does the sequencing: nobody can review before every position is i
    | one draft | `do=35:draft` | every review |
    | one vote per lens | `do=35:vote:<lens>` | the draft |
 
-4. Start one session per lens with the same brief plus its lens: the channel, the goal ID and the participant steps. Use subagents, or Tern peers as in tern-board-agency. A post wakes nobody; participants wait on the queue.
+4. Start one session per lens with the same brief plus its lens: the channel, the goal ID and the participant steps. Copy the steps into the brief, with the goal ID and the lens filled in: a session that is only pointed at this skill may not open it, and then posts in the thread without claiming a task, which leaves every later step waiting. Use subagents, or Tern peers as in tern-board-agency. A post wakes nobody; participants wait on the queue.
 5. Close in the goal thread. First check that each position, review and vote is a reply there: a participant who posted to the channel instead left a stray topic, and that lens is not yet in the record. Every vote `RATIFY`: post `CLOSED` naming the draft. Any `OBJECT`: record it as dissent, or run one amendment round (a new draft task and votes that need it). Do not argue an objection away and do not vote to break a tie.
 
 ## Take part

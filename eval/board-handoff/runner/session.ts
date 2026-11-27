@@ -27,6 +27,10 @@ export interface SessionInput {
   /** Exact provider/model selector, not a role or fuzzy alias. */
   model?: string;
   timeoutMs?: number;
+  /** Provider dispatches allowed before the session is stopped as an infrastructure error. */
+  maxDispatches?: number;
+  /** Bundled skills the session may read; `board` is always among them. */
+  skills?: readonly SkillName[];
 }
 
 type ToolEvent = Extract<AgentEvent, { type: 'tool_execution_start' | 'tool_execution_end' }>;
@@ -84,7 +88,9 @@ export async function discoverPilotModel(selector?: string): Promise<string> {
   return `${model.provider}/${model.id}`;
 }
 
-const skillNames = ['board', 'omp-board', 'configure-factory-board'];
+const bundledSkills = ['board', 'omp-board', 'configure-factory-board', 'board-consensus'] as const;
+type SkillName = typeof bundledSkills[number];
+const skillNames: readonly SkillName[] = ['board', 'omp-board', 'configure-factory-board'];
 const readParams = z.object({ path: z.string().describe('An exact skill:// URI from the system prompt') }).strict();
 
 // Capture the real plugin tool without registering commands/hooks or permitting
@@ -104,14 +110,14 @@ export async function runSession(input: SessionInput): Promise<SessionResult> {
   return (await invokeSession(input, false))!;
 }
 
-async function invokeSession({ board, prompt, model: selector, timeoutMs = 85_000 }: SessionInput, preflight: boolean) {
+async function invokeSession({ board, prompt, model: selector, timeoutMs = 85_000, maxDispatches = 10, skills: names = skillNames }: SessionInput, preflight: boolean) {
   if (!board || typeof board.execute !== 'function') throw new TypeError('A disposable board capability is required.');
   if (!prompt?.trim()) throw new TypeError('A nonblank prompt is required.');
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new TypeError('Invalid timeoutMs.');
   const executeBoard = board.execute.bind(board);
   const { authStorage, registry, model } = await resolvePilot(selector);
   const native = nativeBoardTool();
-  const skills = skillNames.map(name => {
+  const skills = [...new Set<SkillName>(['board', ...names])].map(name => {
     const text = readFileSync(new URL(`../../../skills/${name}/SKILL.md`, import.meta.url), 'utf8');
     const { frontmatter, body } = parseFrontmatter(text);
     if (frontmatter.name !== name || typeof frontmatter.description !== "string") throw new Error(`Invalid skill metadata: ${name}`);
@@ -134,7 +140,7 @@ async function invokeSession({ board, prompt, model: selector, timeoutMs = 85_00
     bindProcessState: false,
     disableModelFallback: true, disableServerSideFallback: true,
     assertDispatchModel(dispatched) {
-      if (preflight || ++dispatches > 10) {
+      if (preflight || ++dispatches > maxDispatches) {
         throw new SessionInfrastructureError('Provider dispatch limit reached.');
       }
       if (dispatched.provider !== model.provider || dispatched.id !== model.id) {
@@ -267,7 +273,12 @@ async function cli() {
     return;
   }
   const request: unknown = JSON.parse(await readStdin());
-  const { url, prompt, model } = z.object({ url: z.string(), prompt: z.string(), model: z.string().optional() }).strict().parse(request);
+  const { url, prompt, model, timeoutMs, maxDispatches, skills } = z.object({
+    url: z.string(), prompt: z.string(), model: z.string().optional(),
+    timeoutMs: z.number().int().min(1_000).max(900_000).optional(),
+    maxDispatches: z.number().int().min(1).max(60).optional(),
+    skills: z.array(z.enum(bundledSkills)).min(1).optional(),
+  }).strict().parse(request);
   const match = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/api\/board$/.exec(url);
   if (!match || match[0] !== url || Number(match[1]) > 65535 || Number(match[1]) === 4100 || Number(match[1]) < 1024) {
     throw new SessionInfrastructureError('Expected the disposable loopback endpoint, not the live board port.');
@@ -287,7 +298,7 @@ async function cli() {
   process.env.OMP_BOARD_URL = url;
   const native = nativeBoardTool();
   const preflight = process.argv[2] === '--preflight';
-  const output = await invokeSession({ prompt, model, board: {
+  const output = await invokeSession({ prompt, model, timeoutMs, maxDispatches, skills, board: {
     async execute(input, sessionId, signal) {
       if (process.env.OMP_BOARD_URL !== url) throw new Error('Disposable board binding changed.');
       const response = await native.execute('board-eval', input, signal, undefined,
@@ -297,7 +308,7 @@ async function cli() {
   } }, preflight);
   if (preflight) { console.log(JSON.stringify({ ok: true })); return; }
   if (!output) throw new SessionInfrastructureError('No session output.');
-  console.log(JSON.stringify({ model: `${output.servedModel.provider}/${output.servedModel.id}`,
+  console.log(JSON.stringify({ model: `${output.servedModel.provider}/${output.servedModel.id}`, stopReason: output.turns.at(-1)!.stopReason,
     usage: output.usage, trace: output.trace, final: output.finalOutput, speaker: output.speaker, toolEvents: output.toolEvents }));
 }
 
