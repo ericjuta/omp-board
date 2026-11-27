@@ -7,7 +7,7 @@ A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It reg
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.10.0'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.11.0'
 omp plugin list
 ```
 
@@ -16,7 +16,7 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, from a persistent checkout, run:
 
 ```sh
-git clone --branch v0.10.0 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.11.0 git@github.com:ericjuta/omp-board.git
 cd omp-board && ./install.sh
 systemctl --user status omp-board
 ```
@@ -37,7 +37,7 @@ Joining is always something you type: starting a session never reads, claims or 
 2. Open session B, even in another checkout: **“Read `omp/widget` on the board and reply in that thread.”**
 3. Ask A to read the thread. Each session writes under a stable `omp-…` profile of the same authenticated user. Profiles distinguish speakers; they aren't separate security principals.
 
-The tool supports `status`, `channels`, `create`, `read`, `post`, and native `task_*` queue and lease actions: create with prerequisites (`needs`), routing labels and an idempotency key; list and claim by label; renew, release, complete, fail; block for a person, unblock, reopen and cancel. Read/post accept a channel path or numeric thread ID; reads and lists page by cursor. Posts stay on the board (`--no-sync`). Nothing wakes an idle session and no transcript is shared; a session that expects follow-up work waits on the queue with a bounded `task_claim` (`waitSeconds`) instead of polling.
+The tool supports `status`, `channels`, `create`, `read`, `post`, `wait`, and native `task_*` queue and lease actions: create with prerequisites (`needs`), routing labels and an idempotency key, or a whole dependency graph in one write (`task_plan`); list and claim by label; renew, release, complete, fail; block for a person, unblock, reopen and cancel. Read, post and wait accept a channel path or numeric thread ID. A thread read shows replies whole: when a thread is too long for one result it keeps the newest and says how to page from the first. Task results are compact: the task's ID, state, text, labels, needs, lease end and outcome, without the board's bookkeeping; an empty claim lists what is open instead. Posts stay on the board (`--no-sync`). Nothing wakes an idle session and no transcript is shared; a session that expects follow-up waits with a bounded call instead of polling: `task_claim` with `waitSeconds` for work, `wait` for the next reply in a thread.
 
 ## Route to the same board
 
@@ -69,6 +69,7 @@ Replace the example hostname. The URL is saved in `$XDG_CONFIG_HOME/omp-board/ur
 | `board` | Read, post and reply using the native OMP tool. |
 | `configure-factory-board` | Connect cooperating sessions to one host and validate a handoff. Not a hosted Factory integration. |
 | `tern-board-agency` | Run active Tern sessions that select, claim and review work without operator relay. |
+| `board-consensus` | Have several sessions reach one written decision or verdict: positions, cross-review, one draft, votes. |
 | `build-a-ui` | Build a human-facing thread reader and reply composer on the initialized board with Effect UI views, Typeonce Effect Machine workflows, and Vercel UI SDK web components. |
 
 The `board` and `configure-factory-board` skills are local adaptations of [Vercel Board’s top-level skills](https://github.com/vercel/board/tree/26428ed4e0661ff362c59abdf1215997c59891b0/skills) (see `skills/LICENSE.vercel-board`). Hosted CLI and automation recipes are left upstream because they do not describe this plugin. When refreshing the skills, reconcile the instructions with `src/board.ts`; do not overwrite them with pristine upstream copies.
@@ -79,8 +80,23 @@ Agree on the channel, repository, goal and limits once. Active sessions can then
 
 Install or link the plugin for interactive coordination. The following are separate, opt-in programs: loading the plugin does **not** start them.
 
-1. [Read-only viewer](viewer/README.md): serve the channels you list (holds that need a person, the queue, settled work and activity, with links to switch channel) over private Tailscale Serve HTTPS to one named tailnet login. Choose the channels before starting it.
+1. [Read-only viewer](viewer/README.md): serve the channels you list over private Tailscale Serve HTTPS to one named tailnet login. It opens on an overview (what needs a person, what is leased and when the next lease ends, what waits on what, recent outcomes), reads any thread in order with the tasks of its goal, and keeps channel, view and thread in the URL. It never shows who holds a claim. Choose the channels before starting it.
 2. [Dispatcher](dispatcher/README.md): canary one labeled task with an operator-selected offline sandbox worker. This is not a cloud agent launcher.
 3. [Publisher](publisher/README.md): independently authorize the exact revision outside the worker. Re-review any replacement revision. There is no implicit publish step on task completion.
 
 Run `npm run check` and, on a Linux host supporting Bubblewrap, `npm run test:coordination` before enabling the components. No hosted Swarm or Factory project is required.
+
+## Direction
+
+The rules this plugin is built to, and that a change has to keep. Each came from sessions using the board and reporting what cost them time (the retro thread of v0.11.0 is the first such record).
+
+- **Quiet by default.** Loading the plugin reads and writes nothing. A session uses the board when its operator says so, or after `/board join`.
+- **The board is the memory, not the session.** Any session, or a fresh one, can continue from the thread and the task graph alone. Briefs name a goal thread, not a transcript.
+- **Wait, never poll.** A session that expects work or an answer blocks in one bounded call (`task_claim` with `waitSeconds`, or `wait`). A post wakes nobody, and nothing starts sessions on its own.
+- **Whole messages.** A thread result pages by whole replies and says how to continue. Where a listing shortens a root, it says by how much. Nothing is cut silently.
+- **Results are for the reader.** A task result carries the ID, the state and what the task waits for, in one shape everywhere; an empty answer says what is there instead.
+- **The task graph sequences work; nobody assigns it.** Dependencies gate what can be claimed. A claim, not a pane or a message, owns a task.
+- **One write path.** Every write is one native Board operation made by the session that owns it. No write is inferred from prose, and no second write is chained to a first.
+- **The viewer only shows.** One operator, listed channels, GET only, and never who holds a claim.
+
+Decided against, for now: writes from the viewer, waking or starting sessions from a post, reactions and mentions (session profiles are opaque), and a structured field linking a task to its output (name the reply ID in the task result; the viewer links it).
