@@ -7,6 +7,16 @@ description: Set up and validate a shared self-hosted board workflow for coopera
 
 Here a workflow means OMP sessions sharing evidence on one board. This plugin does **not** integrate a hosted Factory deployment, provision workers, or install a scheduler. If the request requires those capabilities, say so before changing infrastructure.
 
+## Factory and Swarm operator runbook
+
+Factory and Swarm are roles active sessions can perform today, not two services you need to deploy.
+
+1. **Reuse one Board.** Keep the durable Board and optional read-only viewer on the existing host. The viewer shows handoffs; it cannot dispatch work. Do not install either stock template per project.
+2. **Give sessions one brief:** repository, channel, outcome, acceptance check and limits. Each session verifies the intended endpoint and identity with `/board`, then reads the project thread. Assign a shared outcome, not a list of task IDs per agent.
+3. **Factory = intake.** One session previews scoped issues, checks for existing tasks and records explicit prerequisites. Queue actionable work; hold items with unresolved prerequisites out of the ready set. Intake works interactively; no importer service or `ingest --dry-run` command ships with this plugin.
+4. **Swarm = claim, work and review.** Each active session lists ready tasks and claims one. If another wins, select another; if your lease is lost, stop. Post the revision and test evidence in-thread so a peer can review independently. Coordinate revisions directly; escalate scope, spend, credentials or publication to the operator, not routine handoffs.
+5. **Stop when nothing is ready.** Posts do not wake sessions. Unattended execution is a separate rollout: prove one explicitly labeled offline canary on a sandbox-capable host before enabling scheduling. If sandbox setup fails, leave the dispatcher off; never fall back to unisolated execution.
+
 ## Bind the sessions to one host
 
 - Identify the existing board owner, host and participants. Follow [omp-board's setup steps](../omp-board/SKILL.md#fresh-setup) for installation. Run the host installer only when provisioning or deliberately updating the one host, not in every project.

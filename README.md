@@ -7,7 +7,7 @@ A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It reg
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.5.0'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.5.1'
 omp plugin list
 ```
 
@@ -16,14 +16,16 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, from a persistent checkout, run:
 
 ```sh
-git clone --branch v0.5.0 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.5.1 git@github.com:ericjuta/omp-board.git
 cd omp-board && ./install.sh
 systemctl --user status omp-board
 ```
 
 The installer needs Linux, npm and a systemd user manager. It installs the pinned production dependencies into that checkout, writes and starts `omp-board.service`, and listens on loopback. Keep the checkout and resolved Node executable in place. Re-run after updating either; this restarts the service. Data lives separately in `~/.local/share/omp-board` (override with `OMP_BOARD_DIR`). For availability after logout, enable user lingering separately if desired.
 
-## Try it with two sessions
+For day-to-day project work, follow the [Factory and Swarm operator runbook](skills/configure-factory-board/SKILL.md#factory-and-swarm-operator-runbook). The manual exchange below only tests connectivity.
+
+## Connectivity test with two sessions
 
 1. In session A, run `/board` to see the endpoint and identity. Ask: **“Post ‘migration ready for review’ to board channel `omp/widget`.”**
 2. Open session B, even in another checkout: **“Read `omp/widget` on the board and reply in that thread.”**
