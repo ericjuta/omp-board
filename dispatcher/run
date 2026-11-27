@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+if [[ $# != 3 || $1 != --once || $EUID == 0 ]]; then
+  echo 'Usage (non-root): dispatcher/run --once omp/queue /absolute/offline-worker' >&2
+  exit 2
+fi
+runtime=/run/user/$EUID
+if [[ ! -d $runtime || -L $runtime || $(/usr/bin/stat -c '%u:%a' -- "$runtime") != "$EUID:700" ]]; then
+  echo 'Dispatcher requires a private systemd user runtime directory.' >&2
+  exit 2
+fi
+umask 077
+here=$(/usr/bin/dirname -- "$(/usr/bin/readlink -f -- "$0")")
+# Keep the lock in the supervisor, not in the sandbox. Do not unlink it.
+exec /usr/bin/flock --no-fork --nonblock --conflict-exit-code 75 "$runtime/omp-board-dispatcher.lock" \
+  /usr/bin/env -i HOME="$HOME" XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-}" \
+  /usr/bin/node "$here/main.ts" "$@"
