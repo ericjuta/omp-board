@@ -13,7 +13,16 @@ import time
 HERE = Path(__file__).resolve().parent
 CASES = HERE.parent / 'cases.json'
 FLOW = HERE.parents[2] / '.omp/ratchet/board-handoff'
-PILOT = ('read-02', 'read-03', 'reply-02', 'reply-04', 'handoff-01')
+PILOT = {'read': 2, 'reply': 2, 'handoff': 1}  # train cases per tag, in file order: six sessions
+
+
+def pilot_ids(cases, train):
+    left = dict(PILOT); ids = set()
+    for c in cases:
+        if c['id'] in train and left.get(c['tag'], 0):
+            left[c['tag']] -= 1; ids.add(c['id'])
+    assert not any(left.values()), 'Train split is too small for the pilot'
+    return ids
 
 
 def append(path, obj):
@@ -71,18 +80,14 @@ def main():
         state = json.loads((FLOW/'_state.json').read_text()); train = set(state['train_ids'])
         holdout = set(state['test_ids'])
         assert not train & holdout, 'Train and holdout IDs must be disjoint'
-        pilot = a.variant == 'pilot'; ids = set(PILOT) if pilot else train | holdout
-        assert set(PILOT) <= train
+        all_cases = json.loads(CASES.read_text())
+        pilot = a.variant == 'pilot'; ids = pilot_ids(all_cases, train) if pilot else train | holdout
         if not pilot:
             assert a.model in state['command'].split(), 'Unexpected model for approved command'
         reps = 1 if pilot else int(state['reps'])
         results = out/'results.jsonl'; errors = out/'errors.jsonl'
         done = {(v['prompt_id'],v['rep']) for v in read_rows(results)}
-        cases = [c for c in json.loads(CASES.read_text()) if c['id'] in ids]; assert len(cases)==len(ids)
-        for case in cases:
-            split = case.get('split')
-            if split is not None:
-                assert split == ('train' if case['id'] in train else 'holdout'), 'Case split disagrees with approved state'
+        cases = [c for c in all_cases if c['id'] in ids]; assert len(cases)==len(ids)
         for rep in range(reps):
             for c in cases:
                 k = (c['id'],rep)

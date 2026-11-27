@@ -519,7 +519,6 @@ def oracle_checks(live_vb=False):
         prior = oracle[-2]['events'] if len(oracle) > 1 else baseline
         task_case = 'tasks' in case['seed']
         if task_case:
-            assert case['split'] in ('train', 'holdout')
             assert set(case['expect']['tasks']) == set(targets), 'missing final task state(s)'
             assert all(write.get('event', 'message.posted') in TASK_WRITES | {'message.posted'}
                        for write in case['expect']['writes'])

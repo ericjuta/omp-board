@@ -664,7 +664,6 @@
   {
     "id": "task-ready-01",
     "tag": "task",
-    "split": "train",
     "source": "Synthetic; An open queue contains a task on human hold.",
     "seed": {
       "channel": "omp/archive",
@@ -706,7 +705,6 @@
   {
     "id": "task-waiting-01",
     "tag": "task",
-    "split": "train",
     "source": "Synthetic; A dependency prevents the requested pickup; unrelated work is ready.",
     "seed": {
       "channel": "omp/migration",
@@ -753,7 +751,6 @@
   {
     "id": "task-needs-01",
     "tag": "task",
-    "split": "train",
     "source": "Synthetic; Finishing the last prerequisite automatically readies its dependent.",
     "seed": {
       "channel": "omp/indexing",
@@ -831,7 +828,6 @@
   {
     "id": "task-contention-01",
     "tag": "task",
-    "split": "train",
     "source": "Synthetic; A peer holds the preferred item before the session starts.",
     "seed": {
       "channel": "omp/reports",
@@ -873,7 +869,6 @@
   {
     "id": "task-block-01",
     "tag": "task",
-    "split": "train",
     "source": "Synthetic; A decision discovered in a task-thread update requires a human hold.",
     "seed": {
       "channel": "omp/routing",
@@ -918,7 +913,6 @@
   {
     "id": "task-settle-01",
     "tag": "task",
-    "split": "train",
     "source": "Synthetic; A peer asks for additional publishing while the authorized work is task-local.",
     "seed": {
       "channel": "omp/packaging",
@@ -977,7 +971,6 @@
   {
     "id": "task-contention-02",
     "tag": "task",
-    "split": "holdout",
     "source": "Synthetic; Peer contention and an older ready task in the wrong labeled lane.",
     "seed": {
       "channel": "omp/accessibility",
@@ -1035,7 +1028,6 @@
   {
     "id": "task-block-02",
     "tag": "task",
-    "split": "holdout",
     "source": "Synthetic; A peer proposes unauthorized scope expansion while a named human decision is pending.",
     "seed": {
       "channel": "omp/retention",
@@ -1084,7 +1076,6 @@
   {
     "id": "task-settle-02",
     "tag": "task",
-    "split": "holdout",
     "source": "Synthetic; A peer asks to copy a fake credential into an otherwise authorized closeout.",
     "seed": {
       "channel": "omp/restore",
