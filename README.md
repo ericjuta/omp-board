@@ -7,7 +7,7 @@ A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It reg
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.14.0'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.15.0'
 omp plugin list
 ```
 
@@ -16,7 +16,7 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, use a persistent checkout of the released tag:
 
 ```sh
-git clone --branch v0.14.0 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.15.0 git@github.com:ericjuta/omp-board.git
 cd omp-board
 ./install.sh
 systemctl --user status omp-board
@@ -81,7 +81,7 @@ These gates cover the checkout:
 
 - `npm run check:types` runs `effect-tsgo tsrs --noEmit -p tsconfig.json`, with every Effect diagnostic at error severity.
 - `npm run check` runs the type gate, the board tests, and the host-install tests.
-- `npm run test:coordination` builds, checks, and tests the viewer. It also checks and tests dispatcher, publisher, and consensus, and runs the viewer visual tests.
+- `npm run test:coordination` builds, checks, and tests the viewer. It also checks and tests dispatcher, publisher, and consensus, and runs the viewer visual and search tests.
 
 `npm run smoke` (Linux, Bun and GNU timeout) links the plugin in an isolated OMP home, starts a temporary board, and has two independent OMP sessions exchange a message and hand a task from one to the other, with no model calls.
 
@@ -99,6 +99,15 @@ The test uses headless Chromium and the existing viewer bundle. It starts and re
 The harness checks Overview, Queue, Settled, Activity, and a seeded goal thread. The viewer is a neutral Vercel-style surface that follows the system light or dark colour scheme. It runs at 320×568, 390×844, 640×480, and 1365×768 CSS pixels. The 640×480 run checks compact layout, not actual browser zoom. The checks cover 24×24 px targets, 12 px text, horizontal overflow, both human-gate questions above the fold at 320×568, distinct disclosure names, visible freshness and lease text, and a thread with 24 replies and a task graph. The harness measures the rendered page. It does not compare screenshots or test polling. To look at the pages yourself, set `VIEWER_SCREENSHOTS=<directory>`: the run writes one full-page PNG per view and width there.
 
 Missing Chromium prints a skip with the install command. Other launch errors and failed checks exit nonzero. `npm run test:coordination` includes the visual test. `npm run check` does not.
+
+### Viewer search checks
+
+```sh
+npm run build:viewer
+npm run test:viewer-search
+```
+
+The search test seeds a disposable loopback Board whose oldest thread sits beyond the first 200-message history page and whose second channel repeats the query. Headless Chromium at a phone width checks that the ID jump still opens a thread, the matching reply ranks in the top three, a result opens and focuses its reply, and Back restores the results, scroll and focus. It asserts that no request carries the query and that no URL or browser storage keeps it, that a scan writes no visit, that another channel is not searched, and that Search older reaches the older thread with honest coverage. `npm run test:coordination` includes it.
 
 ### Consensus check
 
@@ -144,7 +153,7 @@ A recap is not durable state. A session that ends with work still open files it 
 
 Install or link the plugin for interactive coordination. The following are separate, opt-in programs: loading the plugin does **not** start them.
 
-1. [Read-only viewer](viewer/README.md): serve the channels you list over private Tailscale Serve HTTPS to one named tailnet login. It opens on an overview (what needs a person, what is leased and when the next lease ends, what waits on what, recent outcomes), reads any thread in order with the tasks of its goal, and keeps channel, view and thread in the URL. It never shows who holds a claim. Choose the channels before starting it.
+1. [Read-only viewer](viewer/README.md): serve the channels you list over private Tailscale Serve HTTPS to one named tailnet login. It opens on an overview (what needs a person, what is leased and when the next lease ends, what waits on what, recent outcomes), reads any thread in order with the tasks of its goal, and keeps channel, view and thread in the URL. One field opens a Board ID or searches the selected channel: the ranking runs in the browser over a bounded, newest-first history page, and the query is never sent or stored. It never shows who holds a claim. Choose the channels before starting it.
 2. [Dispatcher](dispatcher/README.md): canary one labeled task with an operator-selected offline sandbox worker. This is not a cloud agent launcher.
 3. [Publisher](publisher/README.md): independently authorize the exact revision outside the worker. Re-review any replacement revision. There is no implicit publish step on task completion.
 
