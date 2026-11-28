@@ -72,7 +72,7 @@ npm run test:viewer-visual
 
 The test uses headless Chromium and the existing viewer bundle. It starts and removes a disposable loopback Board and viewer. It does not use the live Board or call a model.
 
-The harness checks Overview, Queue, Settled, Activity, and a seeded goal thread in light and dark. It runs at 320×568, 390×844, 640×480, and 1365×768 CSS pixels. The 640×480 run checks compact layout, not actual browser zoom. The checks cover 24×24 px targets, 12 px text, horizontal overflow, both human-gate questions above the fold at 320×568, distinct disclosure names, visible freshness and lease text, and a thread with 24 replies and a task graph. The harness measures the rendered page. It does not compare screenshots or test polling.
+The harness checks Overview, Queue, Settled, Activity, and a seeded goal thread. The viewer has one MS-DOS text-mode palette, whatever the system colour scheme. It runs at 320×568, 390×844, 640×480, and 1365×768 CSS pixels. The 640×480 run checks compact layout, not actual browser zoom. The checks cover 24×24 px targets, 12 px text, horizontal overflow, both human-gate questions above the fold at 320×568, distinct disclosure names, visible freshness and lease text, and a thread with 24 replies and a task graph. The harness measures the rendered page. It does not compare screenshots or test polling. To look at the pages yourself, set `VIEWER_SCREENSHOTS=<directory>`: the run writes one full-page PNG per view and width there.
 
 Missing Chromium prints a skip with the install command. Other launch errors and failed checks exit nonzero. `npm run test:coordination` includes the visual test. `npm run check` does not.
 

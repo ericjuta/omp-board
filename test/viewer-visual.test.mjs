@@ -16,6 +16,8 @@ const channel = 'acme/widget';
 const quiet = 'acme/quiet';
 const viewports = [[320, 568], [390, 844], [640, 480], [1365, 768]];
 const limit = 5_000;
+// Optional: a directory that receives one full-page PNG per viewport and view, for a person to look at.
+const shots = process.env.VIEWER_SCREENSHOTS;
 const exec = promisify(execFile);
 
 function startServer(args, cwd, env, urlPattern, name) {
@@ -257,6 +259,7 @@ async function checkView(page, viewerURL, view, ready, fixture, viewport) {
   assert.ok(response?.ok(), `Viewer page returned HTTP ${response?.status()}`);
   await page.locator(ready).waitFor({ state: 'visible' });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  if (shots) await page.screenshot({ path: join(shots, `${view}-${viewport.width}x${viewport.height}.png`), fullPage: true });
   const issues = new Set();
   const status = await visibleText(page.locator('.freshness #status'));
   const lastRead = await visibleText(page.locator('.freshness time[datetime]'));
@@ -322,20 +325,19 @@ test('Board viewer visual acceptance bars', { timeout: 55_000 }, async t => {
     };
     for (const [width, height] of viewports) {
       const viewport = { width, height };
-      for (const colorScheme of ['light', 'dark']) {
-        const context = await browser.newContext({ viewport, colorScheme, locale: 'en-US', timezoneId: 'UTC', serviceWorkers: 'block' });
-        try {
-          const origin = new URL(viewerURL).origin;
-          await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-          const page = await context.newPage();
-          page.setDefaultTimeout(limit);
-          for (const [view, ready] of Object.entries(views)) {
-            t.signal.throwIfAborted();
-            await t.test(`${width}×${height} ${colorScheme} / ${view}`, () => checkView(page, viewerURL, view, ready, fixture, viewport));
-          }
-        } finally {
-          await context.close();
+      // The skin has one palette; the system colour scheme does not change it.
+      const context = await browser.newContext({ viewport, locale: 'en-US', timezoneId: 'UTC', serviceWorkers: 'block' });
+      try {
+        const origin = new URL(viewerURL).origin;
+        await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+        const page = await context.newPage();
+        page.setDefaultTimeout(limit);
+        for (const [view, ready] of Object.entries(views)) {
+          t.signal.throwIfAborted();
+          await t.test(`${width}×${height} / ${view}`, () => checkView(page, viewerURL, view, ready, fixture, viewport));
         }
+      } finally {
+        await context.close();
       }
     }
   } finally {
