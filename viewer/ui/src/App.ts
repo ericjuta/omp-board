@@ -361,8 +361,10 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
     Received: ($, { feed, anchor }) => {
       const snapshot = feed.snapshot
       const channel = snapshot?.channel
-      const digest = snapshot ? [...new Map([...snapshot.tasks, ...snapshot.settled, ...snapshot.messages, ...snapshot.parents].map(entry => [entry.id, entry])).values()]
-        .map(({ id, state }) => ({ id, state })) : []
+      const digest = snapshot ? [...new Map([
+        ...snapshot.tasks, ...snapshot.settled, ...snapshot.messages, ...snapshot.parents,
+        ...(snapshot.thread ? [snapshot.thread.root, ...snapshot.thread.replies, ...snapshot.thread.goalTasks] : [])
+      ].map(entry => [entry.id, entry])).values()].map(({ id, state }) => ({ id, state })) : []
       const record = snapshot && channel && !$.model.visited.includes(channel)
         ? RecordVisit.make({ channel, at: snapshot.checkedAt, digest }) : undefined
       const step = $.evolve({
@@ -408,6 +410,14 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
     const visit = visitOf(model.visits, channel)
     const delta = changesSince([...entries.values()], visit)
     const ctx: Context = { route, entries, now, channel, expanded: new Set(model.expanded), delta }
+    // The count covers exactly the rows this view renders, so following it never shows a different set.
+    const visible = !snapshot ? [] : route.thread
+      ? snapshot.thread ? [snapshot.thread.root, ...snapshot.thread.replies, ...snapshot.thread.goalTasks] : []
+      : route.view === "overview" ? [...snapshot.tasks, ...snapshot.settled]
+        : route.view === "queue" ? snapshot.tasks
+          : route.view === "settled" ? snapshot.settled
+            : snapshot.messages.filter(entry => model.filter === "All" || (model.filter === "Messages" ? !entry.state : Boolean(entry.state)))
+    const summary = changesSince([...new Map(visible.map(entry => [entry.id, entry])).values()], visit)
     const status = freshness(shown, now)
     const readFailed = shown.failed || shown.problem
     const content = route.thread ? discussion(h, ctx, shown) : snapshot
@@ -428,8 +438,8 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
             h.button.class("jump-open").attr("type", "submit").children("Open"),
             h.p.id("jump-hint").class("caption").attr("role", "status").children(model.jumpProblem ?? "")
           ),
-          delta.fresh.size || delta.moved.size ? h.a.class("delta").attr("data-route", "").attr("href", href({ ...baseOf(route), view: "activity" }))
-            .children(`${delta.fresh.size} new`, delta.moved.size ? ` · ${delta.moved.size} changed` : "", " since your last visit") : null,
+          summary.fresh.size || summary.moved.size ? h.p.class("delta")
+            .children(`${summary.fresh.size} new`, summary.moved.size ? ` · ${summary.moved.size} changed` : "", " since your last visit") : null,
           h.p.class("freshness").children(h.span.id("status").attr("role", "status").attr("aria-live", "polite")
             .children(status, readFailed ? snapshot ? " · Refresh failed" : " · Read failed" : null),
             snapshot ? [" · Last read ", time(h, snapshot.checkedAt), ` (${ago(now, snapshot.checkedAt)})`] : null),

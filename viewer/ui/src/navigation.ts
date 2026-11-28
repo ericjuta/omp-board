@@ -50,10 +50,14 @@ export const threadHref = (route: Route, id: string): string => href({ ...baseOf
 /** Open a route from a control that is not a link; same history and reveal rules as a clicked link. */
 export function go(url: string) {
   const next = routeFrom(new URL(url, location.href))
-  if (href(next) === href(currentRoute())) return
+  const current = currentRoute()
+  if (href(next) === href(current)) return
   const { focus: _oldFocus, ...previous } = place()
   store({ ...previous, top: scrollY })
-  history.pushState({ viewer: {} }, "", url)
+  // A jump out of a list is one step, so the thread's Back link returns to that list.
+  const depth = next.thread && !current.thread ? 1 : 0
+  const list = href(baseOf(next))
+  history.pushState({ viewer: depth ? { depth, list } : {} }, "", url)
   routeChanged()
   if (next.thread) reveal({ id: `thread-${next.thread}` })
   else reveal({ id: "main", top: 0 })

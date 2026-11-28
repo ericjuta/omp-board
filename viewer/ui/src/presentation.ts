@@ -32,13 +32,14 @@ export function nextLease(leased: ReadonlyArray<Entry>, now: number) {
   return elapsed === undefined ? undefined : { id: elapsed, seconds: 0 }
 }
 
-/** Where the next move happens. The viewer is read-only, so each step names its session. */
+/** Where the next move happens. The viewer is read-only, so each step names the session that can make it. */
 export function nextStep(entry: Entry): string | undefined {
   switch (entry.state) {
-    case "blocked": return entry.hold?.kind === "awaiting_approval" ? "Approve or reject in the thread" : "Answer in the thread"
+    case "blocked": return entry.hold?.kind === "awaiting_approval"
+      ? "Approve or reject in the thread from an OMP session" : "Answer in the thread from an OMP session"
     case "ready": return "Claim it from an OMP session"
     case "claimed": return "Renew or release it from its session"
-    case "failed": return "Reopen it from an OMP session if worth another try"
+    case "failed": return "Reopen it from the session that owns it, if worth another try"
     default: return undefined
   }
 }
@@ -48,31 +49,46 @@ export interface Visit { at: string; states: Record<string, string> }
 export const visitStorageKey = "omp-board:visits"
 /** Enough ids to cover the lists the viewer renders; keeps one channel's record well under a few KiB. */
 export const maxRemembered = 300
+/** The configured channel list is capped too; a rotated configuration must not accumulate records. */
+export const maxChannels = 20
+/** A state the Board does not produce is dropped, so a damaged record cannot invent a change. */
+const boardStates = new Set(["", "ready", "waiting", "claimed", "blocked", "completed", "failed", "canceled"])
 
 /** Malformed or foreign storage is ignored rather than trusted: a bad record only loses the delta. */
 export function readVisits(raw: string | null | undefined): Record<string, Visit> {
+  // A null prototype keeps a channel named `constructor` or `__proto__` an ordinary key.
+  const visits: Record<string, Visit> = Object.create(null)
   let parsed: unknown
-  try { parsed = JSON.parse(raw ?? "") } catch { return {} }
-  if (typeof parsed !== "object" || parsed === null) return {}
-  const visits: Record<string, Visit> = {}
+  try { parsed = JSON.parse(raw ?? "") } catch { return visits }
+  if (typeof parsed !== "object" || parsed === null) return visits
   for (const [channel, value] of Object.entries(parsed)) {
     if (typeof value !== "object" || value === null) continue
     const { at, states } = value as { at?: unknown; states?: unknown }
     if (typeof at !== "string" || !Number.isFinite(Date.parse(at)) || typeof states !== "object" || states === null || Array.isArray(states)) continue
-    const kept: Record<string, string> = {}
-    for (const [id, state] of Object.entries(states)) if (typeof state === "string") kept[id] = state
+    const kept: Record<string, string> = Object.create(null)
+    let count = 0
+    for (const [id, state] of Object.entries(states)) {
+      if (count >= maxRemembered) break
+      if (typeof state === "string" && boardStates.has(state)) {
+        kept[id] = state
+        count += 1
+      }
+    }
     visits[channel] = { at, states: kept }
   }
   return visits
 }
 
-export const visitOf = (raw: string | null | undefined, channel: string) => readVisits(raw)[channel]
+export const visitOf = (raw: string | null | undefined, channel: string): Visit | undefined => {
+  const visits = readVisits(raw)
+  return Object.hasOwn(visits, channel) ? visits[channel] : undefined
+}
 
 /** Ids that appeared, or whose task state moved, since the recorded visit. */
 export function changesSince(entries: ReadonlyArray<{ id: string; state: string }>, visit: Visit | undefined) {
   const fresh = new Set<string>()
   const moved = new Set<string>()
-  if (!visit) return { fresh, moved }
+  if (!visit || typeof visit.states !== "object" || visit.states === null) return { fresh, moved }
   for (const entry of entries) {
     const before = visit.states[entry.id]
     if (before === undefined) fresh.add(entry.id)
@@ -81,14 +97,23 @@ export function changesSince(entries: ReadonlyArray<{ id: string; state: string 
   return { fresh, moved }
 }
 
-/** The record this visit leaves for the next one. */
+/** The record this visit leaves for the next one, newest channels first and bounded both ways. */
 export function recordVisit(raw: string | null | undefined, channel: string, entries: ReadonlyArray<{ id: string; state: string }>, at: string): string {
-  const states: Record<string, string> = {}
+  const states: Record<string, string> = Object.create(null)
+  let kept = 0
   for (const entry of entries) {
-    if (Object.keys(states).length >= maxRemembered) break
+    if (kept >= maxRemembered) break
     states[entry.id] = entry.state
+    kept += 1
   }
-  return JSON.stringify({ ...readVisits(raw), [channel]: { at, states } })
+  const merged: Record<string, Visit> = Object.create(null)
+  for (const [name, visit] of Object.entries(readVisits(raw))) merged[name] = visit
+  merged[channel] = { at, states }
+  const keptChannels = Object.entries(merged).sort((a, b) => Date.parse(b[1].at) - Date.parse(a[1].at))
+  if (keptChannels.length <= maxChannels) return JSON.stringify(merged)
+  const bounded: Record<string, Visit> = Object.create(null)
+  for (const [name, visit] of keptChannels.slice(0, maxChannels)) bounded[name] = visit
+  return JSON.stringify(bounded)
 }
 
 export function waitingDetail(waiting: ReadonlyArray<Entry>) {

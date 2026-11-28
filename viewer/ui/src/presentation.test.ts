@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
-  cardId, changesSince, disclosureKey, duration, leaseSeconds, leaseWindowElapsed, leaseWindowSeconds, maxRemembered,
+  cardId, changesSince, disclosureKey, duration, leaseSeconds, leaseWindowElapsed, leaseWindowSeconds, maxChannels, maxRemembered,
   nextLease, nextStep, readVisits, recordVisit, visitOf, waitingDetail
 } from "./presentation.ts"
 import type { Entry } from "./snapshot.ts"
@@ -44,26 +44,38 @@ test("the strip names one waiting task and at most two of its dependencies", () 
 })
 
 test("every open task names the move and the session that makes it, and settled work names none", () => {
-  assert.equal(nextStep(entry("11", { state: "blocked", hold: { kind: "needs_input", reason: "Which region?" } })), "Answer in the thread")
-  assert.equal(nextStep(entry("11", { state: "blocked", hold: { kind: "awaiting_approval", reason: "Ship it?" } })), "Approve or reject in the thread")
-  assert.equal(nextStep(entry("11", { state: "blocked" })), "Answer in the thread")
+  assert.equal(nextStep(entry("11", { state: "blocked", hold: { kind: "needs_input", reason: "Which region?" } })), "Answer in the thread from an OMP session")
+  assert.equal(nextStep(entry("11", { state: "blocked", hold: { kind: "awaiting_approval", reason: "Ship it?" } })), "Approve or reject in the thread from an OMP session")
+  assert.equal(nextStep(entry("11", { state: "blocked" })), "Answer in the thread from an OMP session")
   assert.equal(nextStep(entry("11", { state: "ready" })), "Claim it from an OMP session")
   assert.equal(nextStep(entry("11", { state: "claimed", leaseUntil: at(60_000) })), "Renew or release it from its session")
-  assert.equal(nextStep(entry("11", { state: "failed" })), "Reopen it from an OMP session if worth another try")
+  assert.equal(nextStep(entry("11", { state: "failed" })), "Reopen it from the session that owns it, if worth another try")
   for (const state of ["completed", "canceled", "waiting", ""]) assert.equal(nextStep(entry("11", { state })), undefined)
 })
 
 test("a stored visit is read only when it has the shape the viewer wrote", () => {
-  assert.deepEqual(readVisits(undefined), {})
-  assert.deepEqual(readVisits(""), {})
-  assert.deepEqual(readVisits("not json"), {})
-  assert.deepEqual(readVisits("[]"), {})
-  assert.deepEqual(readVisits(JSON.stringify({ "acme/widget": { at: "yesterday", states: {} } })), {})
-  assert.deepEqual(readVisits(JSON.stringify({ "acme/widget": { at: at(0), states: [] } })), {})
-  const stored = JSON.stringify({ "acme/widget": { at: at(0), states: { "11": "ready", "12": 5 } } })
-  assert.deepEqual(readVisits(stored), { "acme/widget": { at: at(0), states: { "11": "ready" } } })
+  const rejected = [undefined, "", "not json", "[]", "null",
+    JSON.stringify({ "acme/widget": { at: "yesterday", states: {} } }),
+    JSON.stringify({ "acme/widget": { at: at(0), states: [] } })]
+  for (const raw of rejected) assert.deepEqual(Object.keys(readVisits(raw)), [], `accepted ${String(raw)}`)
+  // A state the Board never produces is dropped rather than turned into a change.
+  const stored = JSON.stringify({ "acme/widget": { at: at(0), states: { "11": "ready", "12": 5, "13": "not-a-board-state" } } })
   assert.equal(visitOf(stored, "acme/widget")?.at, at(0))
+  assert.deepEqual(Object.entries(visitOf(stored, "acme/widget")?.states ?? {}), [["11", "ready"]])
   assert.equal(visitOf(stored, "acme/quiet"), undefined)
+})
+
+test("a channel named constructor or __proto__ is an ordinary key and never a prototype", () => {
+  const stored = JSON.stringify({ constructor: { at: at(0), states: { "11": "ready" } }, ["__proto__"]: { at: at(0), states: { "12": "claimed" } } })
+  assert.equal(visitOf(stored, "constructor")?.at, at(0))
+  assert.equal(visitOf(stored, "__proto__")?.at, at(0))
+  // Without a record for the channel, a hostile name resolves to nothing instead of Object.prototype.
+  assert.equal(visitOf("", "constructor"), undefined)
+  assert.equal(visitOf(JSON.stringify({ other: { at: at(0), states: {} } }), "__proto__"), undefined)
+  const empty = changesSince([{ id: "11", state: "ready" }], visitOf("", "constructor"))
+  assert.equal(empty.fresh.size, 0)
+  const written = recordVisit("", "constructor", [{ id: "11", state: "claimed" }], at(5_000))
+  assert.equal(visitOf(written, "constructor")?.at, at(5_000))
 })
 
 test("the delta marks what appeared and what moved, and never invents a baseline", () => {
@@ -86,13 +98,24 @@ test("the delta marks what appeared and what moved, and never invents a baseline
 test("a visit record keeps other channels, replaces its own, and stays bounded", () => {
   const other = JSON.stringify({ "acme/quiet": { at: at(0), states: { "9": "ready" } } })
   const written = recordVisit(other, "acme/widget", [{ id: "11", state: "ready" }], at(1_000))
-  assert.deepEqual(readVisits(written)["acme/quiet"], { at: at(0), states: { "9": "ready" } })
-  assert.deepEqual(readVisits(written)["acme/widget"], { at: at(1_000), states: { "11": "ready" } })
+  assert.equal(visitOf(written, "acme/quiet")?.at, at(0))
+  assert.deepEqual(Object.entries(visitOf(written, "acme/quiet")?.states ?? {}), [["9", "ready"]])
+  assert.deepEqual(Object.entries(visitOf(written, "acme/widget")?.states ?? {}), [["11", "ready"]])
   const again = recordVisit(written, "acme/widget", [{ id: "11", state: "claimed" }, { id: "12", state: "" }], at(2_000))
-  assert.deepEqual(readVisits(again)["acme/widget"], { at: at(2_000), states: { "11": "claimed", "12": "" } })
+  assert.equal(visitOf(again, "acme/widget")?.at, at(2_000))
+  assert.deepEqual(Object.entries(visitOf(again, "acme/widget")?.states ?? {}), [["11", "claimed"], ["12", ""]])
   const many = Array.from({ length: maxRemembered + 50 }, (_, n) => ({ id: String(n + 1), state: "ready" }))
-  const bounded = readVisits(recordVisit("", "acme/widget", many, at(0)))["acme/widget"]!
-  assert.equal(Object.keys(bounded.states).length, maxRemembered)
+  assert.equal(Object.keys(visitOf(recordVisit("", "acme/widget", many, at(0)), "acme/widget")?.states ?? {}).length, maxRemembered)
+  // An imported record is trimmed on the next write too, not preserved forever.
+  const imported = JSON.stringify({ "acme/quiet": { at: at(0), states: Object.fromEntries(Array.from({ length: maxRemembered + 100 }, (_, n) => [String(n + 1), "ready"])) } })
+  const trimmed = recordVisit(imported, "acme/widget", [{ id: "11", state: "ready" }], at(3_000))
+  assert.equal(Object.keys(visitOf(trimmed, "acme/quiet")?.states ?? {}).length, maxRemembered)
+  // Rotating the configured channels cannot grow the single stored record without limit.
+  let rotated = ""
+  for (let n = 0; n <= maxChannels + 4; n++) rotated = recordVisit(rotated, `acme/c${n}`, [{ id: "1", state: "ready" }], at(n * 1_000))
+  assert.equal(Object.keys(readVisits(rotated)).length, maxChannels)
+  assert.equal(visitOf(rotated, `acme/c${maxChannels + 4}`)?.at, at((maxChannels + 4) * 1_000))
+  assert.equal(visitOf(rotated, "acme/c0"), undefined)
 })
 
 test("card and disclosure keys survive a state change but are scoped to their list (and channel for disclosure state)", () => {
