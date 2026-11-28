@@ -99,6 +99,7 @@ function project(message, { replies, states, preview = false } = {}) {
     ...(needs.length ? { needs } : {}),
     ...(hold ? { hold: { kind: clip(hold.kind, 64), reason: clip(hold.reason, 1000) } } : {}),
     ...(outcome ? { outcome } : {}),
+    ...(proof ? { verification: { tier: proof[1], how: clip(proof[2], 120), at: proof[3] } } : {}),
     ...(Number.isInteger(replies) && replies > 0 ? { replies } : {}),
   };
 }

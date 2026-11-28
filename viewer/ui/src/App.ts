@@ -129,6 +129,9 @@ function question(h: Html.H<Message>, ctx: Context, entry: Entry, scope: string)
   return h.div.class("hold").children(h.p.class("hold-kind").children(label),
     h.p.class("board-text question").children(linked(h, forRefs(ctx, `${scope}-hold-${entry.id}`), reason || "No question given.")))
 }
+const verification = (h: Html.H<Message>, entry: Entry) => entry.verification
+  ? h.p.class(`verified ${entry.verification.tier}`).attr("title", `Verified ${entry.verification.at}`)
+      .children(`[${entry.verification.tier}: ${entry.verification.how}]`) : null
 const outcome = (h: Html.H<Message>, ctx: Context, entry: Entry, scope: string) => entry.outcome
   ? h.p.class("board-text outcome").children(linked(h, forRefs(ctx, `${scope}-outcome-${entry.id}`), entry.outcome)) : null
 const creator = (h: Html.H<Message>, entry: Entry) => h.p.class("caption").children(`Created by ${entry.author || "Unknown profile"}`)

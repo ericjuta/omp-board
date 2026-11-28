@@ -15,6 +15,8 @@ export const Entry = Schema.Struct({
   needs: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.String, state: Schema.String }))),
   hold: Schema.optional(Schema.Struct({ kind: Schema.String, reason: Schema.String })),
   outcome: Schema.optional(Schema.String),
+  /** Parsed from the completion result's `[verification: tier | how | at]` trailer. */
+  verification: Schema.optional(Schema.Struct({ tier: Schema.String, how: Schema.String, at: Schema.String })),
   replies: Schema.optional(Schema.Number)
 })
 export type Entry = typeof Entry.Type
