@@ -56,6 +56,9 @@ function startServer(args, cwd, env, urlPattern, name) {
 }
 
 async function seed(boardURL, cwd, env) {
+  // Freeze relative "ago" text at 0s: it is otherwise a growing, wrapping metadata line
+  // whose height depends on how long seeding took, which moves the 320×568 fold.
+  const now = Date.now();
   const vb = async (args, stdin) => {
     const pending = exec(process.execPath, [vbCli, '--url', boardURL, '--as', 'visual-review', '--json', ...args], {
       cwd, env, timeout: limit, killSignal: 'SIGKILL',
@@ -109,7 +112,7 @@ async function seed(boardURL, cwd, env) {
   }
   // Claim last so that the lease has ample time left throughout the matrix.
   await claim(ids.leased);
-  return { title, root, replies, gates, ids, outcomes, specs };
+  return { title, root, replies, gates, ids, outcomes, specs, now };
 }
 
 async function measureLayout(page) {
@@ -262,9 +265,12 @@ async function checkView(page, viewerURL, view, ready, fixture, viewport) {
   const url = new URL(viewerURL);
   if (view === 'thread') url.searchParams.set('thread', fixture.root);
   else if (view !== 'overview') url.searchParams.set('view', view);
+  await page.clock.setFixedTime(new Date(fixture.now));
   const response = await page.goto(url.href);
   assert.ok(response?.ok(), `Viewer page returned HTTP ${response?.status()}`);
   await page.locator(ready).waitFor({ state: 'visible' });
+  // Layout bars measure final text metrics, not the fallback face during font loading.
+  await page.evaluate(() => document.fonts.ready);
   if (shots) await page.screenshot({ path: join(shots, `${view}-${viewport.width}x${viewport.height}.png`), fullPage: true });
   const issues = new Set();
   const status = await visibleText(page.locator('.freshness #status'));

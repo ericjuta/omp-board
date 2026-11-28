@@ -10,6 +10,7 @@ import type { CardScope } from "./presentation.ts"
 import { captureReadingAnchor, FocusElement, NavigateTo, ReadingAnchor, RecordVisit, RestoreReadingAnchor, RevealDisclosure } from "./viewport.ts"
 import { fetchHistory, SearchDocument } from "./history.ts"
 import { rank } from "./search.ts"
+import { markdownDocument, renderMarkdown } from "./markdown.ts"
 
 const filters = ["All", "Messages", "Tasks"] as const
 const Filter = Schema.Literals(filters)
@@ -187,12 +188,24 @@ const labels = (h: Html.H<Message>, entry: Entry) => entry.labels?.length
       h.ul.class("details").attr("aria-label", "Routing labels").children(entry.labels.map((label, i) => h.li.key(String(i)).children(label))),
       entry.labelsPartial ? h.p.children("Up to 10 labels shown, shortened at 120 characters.") : null) : null
 
+/**
+ * A full message body: safe Markdown when it parses, plain text otherwise.
+ * Search excerpts and clamped previews stay plain, so ranking and the
+ * collapsed card keep the source text they describe.
+ */
+const formatted = (h: Html.H<Message>, ctx: Context, entry: Entry, scope: string, kind: string, id: string) => {
+  const refs = (value: string) => linked(h, forRefs(ctx, scope), value)
+  const document = markdownDocument(entry.text)
+  if (document) return renderMarkdown(h, document, { text: refs }).id(id).class(`board-text markdown ${kind}`)
+  return h.div.id(id).class(`board-text ${kind}`).children(refs(entry.text))
+}
 function preview(h: Html.H<Message>, ctx: Context, entry: Entry, scope: CardScope, kind = "") {
   const id = `${scope}-text-${entry.id}`
   const button = `${scope}-toggle-${entry.id}`
   const key = disclosureKey(ctx.channel, scope, entry.id)
   const expanded = ctx.expanded.has(key)
   const long = entry.text.length > 100 || entry.text.split("\n").length > 4
+  const clamped = long && !expanded
   const label = expanded ? "Show less" : "Show full message"
   const toggle = (domId: string, position: "start" | "end") => h.button.id(domId).class("disclosure").attr("type", "button")
     .attr("aria-expanded", String(expanded)).attr("aria-controls", id)
@@ -201,7 +214,8 @@ function preview(h: Html.H<Message>, ctx: Context, entry: Entry, scope: CardScop
   return h.div.class("preview").children(
     // Both controls return to the leading toggle after collapse.
     long ? toggle(button, "start") : null,
-    h.p.id(id).class(`board-text ${kind}${long && !expanded ? " clamp" : ""}`).children(linked(h, forRefs(ctx, id), entry.text)),
+    clamped ? h.div.id(id).class(`board-text ${kind} clamp`).children(linked(h, forRefs(ctx, id), entry.text))
+      : formatted(h, ctx, entry, id, kind, id),
     long && expanded ? toggle(`${scope}-toggle-end-${entry.id}`, "end") : null
   )
 }
@@ -361,7 +375,7 @@ function discussion(h: Html.H<Message>, ctx: Context, feed: FeedState) {
           h.div.class("meta").children(
             h.strong.children(entry.author || "Unknown profile"), h.span.class("mono").children(`#${entry.id}`), time(h, entry.at),
             h.span.class("caption").children(ago(ctx.now, entry.at)), badge(h, ctx, entry), marked ? h.span.class("selected").children("Selected reply") : null),
-          h.p.class("board-text").children(linked(h, forRefs(ctx, `thread-message-${entry.id}`), entry.text)))
+          formatted(h, ctx, entry, `thread-message-${entry.id}`, "", `thread-text-${entry.id}`))
       }))),
     goal.length || feed.snapshot?.settledPartial ? h.section.class("goal").children(h.header.class("section-heading").children(
       h.h3.children("Tasks for this goal"),

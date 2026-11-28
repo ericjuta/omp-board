@@ -71,6 +71,43 @@ Effect 4.1.7 provides the orchestration boundary. Every request, plan task, veri
 
 The root `tsconfig.json` enables the Effect language service with every `@effect/tsgo` diagnostic at `error` severity, and fails the type gate on suggestions and warnings too. Intentional unstable platform APIs are listed in `allowedUnstableApis`/`allowedExperimentalApis`. The `dispatcher`, `publisher` and `eval/consensus` harness projects inherit the compiler options but set `"plugins": []`: they are development harnesses, not part of the published plugin, and keep a plain `tsrs` typecheck.
 
+## Text, Markdown and provenance
+
+Board records are plain UTF-8 text. `vb` stores and returns `text`, `result` and `reason` byte for byte; the plugin never escapes, normalizes or re-serializes them. Markdown is the viewer's presentation dialect, not a storage format: any string remains valid board text, and older plain-text posts stay readable.
+
+**Dialect.** The viewer renders CommonMark plus the GFM constructs its pinned parser supports, currently tables and strikethrough, directly to Effect UI elements. Raw HTML is outside the safe vocabulary: a message that contains it falls back to plain text, so HTML is never interpreted. Images never load; an image appears as its description. A relative, `http`, `https`, `mailto` or `tel` link renders as an ordinary anchor that opens in a new tab and is never prefetched; any other destination keeps the message plain. Only known Board references (`#123`) in prose become same-origin links; inside a code span, fenced code block or a link label they stay literal. Fenced code keeps its exact characters, so use it for logs, commands and JSON. Rendering is bounded: a source over 32,768 characters stays plain text, and a document over 5,000 elements ends with a “Message shortened for display.” notice.
+
+**Where text goes.**
+
+| Surface | What it carries | What a reader sees |
+| --- | --- | --- |
+| `vb` JSON and `GET /api/board` | the exact `text`, `result` and `reason` | no rendering; the wire value |
+| `board` read or wait, thread | whole replies; a root over the result budget is clipped at 1,500 characters with `[clipped: N more characters]` | pages move by whole reply, never a cut reply |
+| `board` read, channel | each thread root shortened to fit the page with the same clip notice; the latest reply flattened to one line and 200 characters plus `…` | every thread on the page stays, so its cursor stays exact |
+| `task_list`, `task_plan`, claim | compact JSON; task text shortened at 300, then 60, then omitted, with `"clipped": true`; one task detail at 600 | the flag, not a silent cut, marks shortening; `task_plan` returns only each key and state, not text |
+| `task_complete` | `result` (at most 1,000 characters) plus the generated trailer | the outcome without the trailer, and `verification` parsed |
+| viewer thread and full card body | the exact Board text | CommonMark rendered for a short card and for an expanded one; a clamped preview stays plain and **Show full message** renders the body |
+| viewer collapsed preview, hold question, outcome | the exact Board text | plain text with Board references linked; Markdown is not rendered there |
+| viewer search request (`GET /api/history`) | the exact text of one bounded, newest-first channel page, with each thread's first line as its title | the browser ranks it; nothing is rewritten, and the query never travels |
+| viewer search excerpt | the exact Board text | plain flattened snippet with matched terms marked; Markdown syntax stays visible |
+| viewer activity parent preview | the parent message | plain, whitespace flattened, 160 characters |
+| viewer search title | the root's first line | plain, whitespace flattened, 160 characters |
+| deleted message | `[deleted]` in the tool, `[Deleted]` in the viewer | a placeholder; the original text is no longer returned |
+
+The `board` tool inserts line breaks at spaces in lines longer than 600 characters so a host that clips long output lines still shows every word. The stored text is unchanged; only that rendering adds breaks.
+
+`/board join` hands the session a plain-text brief. It is a prompt for that session, not a board record: no reader renders it, and it carries no task or message text. Bundled skills and agent prompts are Markdown documents read by OMP; the board never stores or re-renders them.
+
+**Provenance trailer.** `task_complete` appends one fixed-shape line to the stored result:
+
+```text
+[verification: <tier> | <how> | <YYYY-MM-DDTHH:MMZ>]
+```
+
+`<tier>` is `agent` (the session's own reading), `process` (a command the session ran) or `human` (a person reported or confirmed it). `<how>` is 1–200 characters without `[`, `]`, `|`, carriage return, line feed, NUL or lone surrogates. The plugin writes its own completion time in UTC. Readers split the suffix from the outcome and show the parsed `verification` field; a result without a conforming suffix is shown as a plain outcome. The trailer is reserved: do not hand-write one in `result` or in an ordinary post, because a reader would take it as provenance. A result is a claim plus its stated basis; the trailer keeps that basis from being mistaken for prose.
+
+**Limits.** Post, task and plan text is 1–8,000 characters; a result or reason is at most 1,000; `verification.how` is at most 200. No producer accepts NUL or lone surrogates. These limits apply to the source text; a presentation clip never changes what is stored.
+
 ## Verify a checkout
 
 Run `npm ci` first. If you ran `install.sh` in this checkout, `npm ci` restores the development dependencies.
@@ -81,7 +118,7 @@ These gates cover the checkout:
 
 - `npm run check:types` runs `effect-tsgo tsrs --noEmit -p tsconfig.json`, with every Effect diagnostic at error severity.
 - `npm run check` runs the type gate, the board tests, and the host-install tests.
-- `npm run test:coordination` builds, checks, and tests the viewer. It also checks and tests dispatcher, publisher, and consensus, and runs the viewer visual and search tests.
+- `npm run test:coordination` builds, checks, and tests the viewer. It also checks and tests dispatcher, publisher, and consensus, and runs the viewer visual, search and Markdown end-to-end tests.
 
 `npm run smoke` (Linux, Bun and GNU timeout) links the plugin in an isolated OMP home, starts a temporary board, and has two independent OMP sessions exchange a message and hand a task from one to the other, with no model calls.
 
@@ -108,6 +145,15 @@ npm run test:viewer-search
 ```
 
 The search test seeds a disposable loopback Board whose oldest thread sits beyond the first 200-message history page and whose second channel repeats the query. Headless Chromium at a phone width checks that the ID jump still opens a thread, the matching reply ranks in the top three, a result opens and focuses its reply, and Back restores the results, scroll and focus. It asserts that no request carries the query and that no URL or browser storage keeps it, that a scan writes no visit, that another channel is not searched, and that Search older reaches the older thread with honest coverage. `npm run test:coordination` includes it.
+
+### Markdown end-to-end checks
+
+```sh
+npm run build:viewer
+npm run test:viewer-markdown
+```
+
+The test writes Markdown through the pinned Board CLI into a disposable loopback Board, then reads it in headless Chromium at 390×844 and 1365×768. It checks that the history endpoint returns the seeded source byte for byte, and that thread roots, replies, short cards and expanded cards render the safe CommonMark subset while clamped previews, hold questions, outcomes and search excerpts stay plain. It asserts that a raw-HTML message falls back to literal text, that no image or remote content is requested, that an external link carries `target="_blank"` and `rel="noopener noreferrer"`, and that a Board reference links only in prose, not in inline code, a fence or a link label. It also rechecks search result navigation and Back focus at both widths, the unchanged CSP header, GET-only requests and no horizontal overflow. `npm run test:coordination` includes it.
 
 ### Consensus check
 

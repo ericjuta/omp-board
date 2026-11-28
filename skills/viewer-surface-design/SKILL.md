@@ -11,7 +11,7 @@ description: Design or substantially improve the omp-board viewer's operator-fac
 > 2. **Nothing leaves the machine.** No Google Fonts, remote stylesheets, remote images or third-party JavaScript. Self-host Geist for body text and Nebula Sans for headings; keep device monospace for IDs and timestamps. Fontsource 5.3.0 Latin WOFF2 assets and their licenses live in viewer/fonts.
 > 3. **The host is Effect UI / Effect Machine / UI SDK**, not HTML templates. `vbg-*` class names and tokens are upstream implementation detail: translate their intent into the viewer's own CSS custom properties and component structure. Never add a parallel stylesheet.
 > 4. **Read-only by design.** No calculator, mutation or interactive-data primitives apply; upstream interaction guidance applies only to disclosure, navigation and refresh, which already exist.
-> 5. **Privacy primitives are non-negotiable**: holder identities stay hidden, board text is escaped text, GET-only, existing CSP and Tailscale identity gate are preserved. A composition change that weakens any of these is a failure regardless of visual quality.
+> 5. **Privacy primitives are non-negotiable**: holder identities stay hidden, board text is rendered as safe Markdown with no raw HTML and no remote assets, GET-only, existing CSP and Tailscale identity gate are preserved. A composition change that weakens any of these is a failure regardless of visual quality.
 > 6. **The skin is a Vercel-style product surface** (Eric's choice, 2026-11-28; `viewer/style.css`). Neutral background and text, grey secondary text, one blue link accent, hairline borders, small radii, underline tabs. Light and dark follow `prefers-color-scheme` with equal hierarchy; there is no theme switcher. Red is the single earned state colour and means "a person must act" and nothing else. Emphasis comes from size, weight and placement, never from color alone. The rules on honesty, hierarchy, density, 12px text, 24px targets and contrast (4.5:1 for every text pair) hold in both themes.
 
 Act as a careful information architect and design engineer. Turn the board's live material into an operator surface that answers, in seconds: what needs a person, what is running, what is stuck, and whether the data is fresh. Shape the argument and the interface together; do not restyle a data dump.
@@ -55,7 +55,7 @@ Hierarchy comes before surfaces:
 
 ## Color, surfaces and boundaries
 
-Text colours carry role, not state: white for board text, grey for metadata, yellow for titles and buttons, cyan for links. The gate red is the single earned state colour: it means "a person must act", is paired with a non-color cue (the hold-kind label), and is never reused for anything else. Do not color settled outcomes green or failures red unless the board itself encodes that state.
+Text colours carry role, not state: neutral foreground for board text, grey for metadata, one blue accent for links and primary actions. The gate red is the single earned state colour: it means "a person must act", is paired with a non-color cue (the hold-kind label), and is never reused for anything else. Do not color settled outcomes green or failures red unless the board itself encodes that state.
 
 Earn a frame only where it communicates a real grouping spacing cannot express: a lane, a state group, a thread, the activity list. Rows inside a frame are separated by rules, not boxed again. Do not wrap the masthead, counts or filters in frames. Never nest frames.
 
@@ -66,6 +66,7 @@ Hard reject: decorative gradients, glows, textures, glass, shadows, rounded corn
 - Counts, lease countdowns and progress bars encode exact board values. A progress bar's fill length encodes elapsed lease share on one documented scale; it is never a divider or ornament.
 - Activity is evidence: timestamps are exact, ordering is honest (coalescing and bounded scans are disclosed), and no synthetic events are invented. "Task changes" shows current state, not history — word it so.
 - Threads preserve exact wording including its errors. Never silently truncate: a clamped preview says it is clamped and how to open the whole.
+- Markdown is the body dialect for thread messages and full card bodies (short cards, and long ones after **Show full message**): render CommonMark plus the parser's safe GFM subset, never raw HTML, never an image request, and link a Board reference (`#123`) only in prose, not inside code or a link label. A message outside the safe vocabulary falls back to plain text. Fenced code keeps its exact characters and whitespace. Collapsed previews, hold questions, outcomes, search excerpts and activity parent previews stay plain text, so their Markdown syntax is visible rather than rendered.
 - Freshness is evidence: the last-successful-fetch time and any outage stay visible through refresh, and stale data is marked as stale, never silently reused.
 
 ## Inspect and revise privately

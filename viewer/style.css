@@ -176,6 +176,30 @@ ui-tabs-panel[hidden] { display: none; }
 .disclosure { min-inline-size: 24px; min-block-size: 24px; font: inherit; font-size: var(--small); color: var(--link); background: transparent; border: 0; padding: 0; cursor: pointer; }
 /* Links within a collapsed preview remain visible when reached by keyboard. */
 .clamp:focus-within { display: block; overflow: visible; }
+/* Markdown bodies: the parser emits block elements, so pre-wrap would double spaces. */
+.board-text.markdown { white-space: normal; }
+.board-text.markdown > :first-child { margin-block-start: 0; }
+.board-text.markdown > :last-child { margin-block-end: 0; }
+.board-text.markdown p, .board-text.markdown ul, .board-text.markdown ol,
+.board-text.markdown pre, .board-text.markdown blockquote, .board-text.markdown table { margin: .4rem 0; }
+.board-text.markdown h1, .board-text.markdown h2, .board-text.markdown h3,
+.board-text.markdown h4, .board-text.markdown h5, .board-text.markdown h6 { margin: .6rem 0 .3rem; line-height: 1.25; }
+.board-text.markdown h1 { font-size: 1.35rem; }
+.board-text.markdown h2 { font-size: 1.2rem; }
+.board-text.markdown h3 { font-size: 1.1rem; }
+.board-text.markdown h4, .board-text.markdown h5, .board-text.markdown h6 { font-size: 1rem; }
+.board-text.markdown ul, .board-text.markdown ol { padding-inline-start: 1.4rem; }
+.board-text.markdown li + li { margin-block-start: .15rem; }
+.board-text.markdown .md-code { overflow-x: auto; padding: .4rem .6rem; background: var(--desk); border: 1px solid var(--frame); border-radius: 4px; white-space: pre; font-size: var(--small); }
+.board-text.markdown .md-inline-code { padding: .05rem .3rem; background: var(--desk); border: 1px solid var(--frame); border-radius: 3px; font-size: .95em; }
+.board-text.markdown blockquote { padding-inline-start: .7rem; border-inline-start: 3px solid var(--frame); color: var(--muted); }
+.board-text.markdown table { border-collapse: collapse; display: block; overflow-x: auto; }
+.board-text.markdown th, .board-text.markdown td { border: 1px solid var(--frame); padding: .2rem .45rem; text-align: start; }
+.board-text.markdown th { background: var(--desk); }
+.board-text.markdown .md-image { color: var(--muted); font-size: var(--small); }
+.board-text.markdown hr { border: 0; border-block-start: 1px solid var(--frame); margin: .6rem 0; }
+.board-text.markdown .md-link { color: var(--link); text-decoration: underline; text-underline-offset: 2px; }
+.board-text.markdown .md-cut { margin-block-start: .3rem; }
 .meta, .needs, .label-list { color: var(--muted); font-size: var(--small); }
 .outcome { padding-inline-start: .6ch; border-inline-start: 2px solid var(--frame); color: var(--muted); }
 /* How a completion was verified: process is a command, agent its own reading, human a person. */

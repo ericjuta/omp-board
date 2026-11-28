@@ -6,7 +6,7 @@ import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { serveBoard } from './serve.ts';
-import { command, endpoint, joinBrief, localURL, repoChannel, runBoard, saveEndpointIn, sessionProfile } from '../src/board.ts';
+import { command, endpoint, joinBrief, localURL, provenance, repoChannel, runBoard, saveEndpointIn, sessionProfile } from '../src/board.ts';
 import type { BoardInput } from '../src/board.ts';
 
 function sandbox(t: TestContext): string {
@@ -133,6 +133,18 @@ test('task_complete states how the result was verified, as a fixed-shape trailer
   const bare = command({ action: 'task_complete', taskId: '#42', verification: { tier: 'human', how: 'eric confirmed the viewer at :11443' } });
   assert.deepEqual(bare.slice(0, 5), ['--json', 'tasks', 'complete', '42', '--']);
   assert.match(bare[5], /^\[verification: human \| eric confirmed the viewer at :11443 \| \d{4}-\d\d-\d\dT\d\d:\d\dZ\]$/);
+});
+test('provenance splits only the reserved trailer and leaves prose untouched', () => {
+  const parsed = provenance('Rendered `code` and **bold** for #302. [verification: process | npm test → exit 0 | 2026-11-28T20:00Z]');
+  assert.deepEqual(parsed, {
+    outcome: 'Rendered `code` and **bold** for #302.',
+    verification: { tier: 'process', how: 'npm test → exit 0', at: '2026-11-28T20:00Z' },
+  });
+  assert.deepEqual(provenance('done\n[verification: agent | read the thread | 2026-11-28T20:00Z]\nmore'), undefined,
+    'a trailer-shaped line that is not the suffix is prose');
+  assert.deepEqual(provenance('pipes | and [brackets] stay prose'), undefined);
+  assert.equal(provenance('[verification: human | eric said so | 2026-11-28T20:00Z]')?.outcome, '',
+    'a bare trailer leaves an empty outcome');
 });
 
 test('invalid task combinations and injection-shaped inputs fail validation', () => {
@@ -354,6 +366,90 @@ test('two sessions race for one real vb lease; only the current holder can renew
   const answer = await posted(b, root, 'The answer you waited for');
   const woke = await waiting;
   assert(woke.includes('The answer you waited for') && woke.includes(`after="${answer}"`));
+});
+
+test('Markdown source reaches every producer and reader unchanged; only presentation clips', { timeout: 90_000 }, async t => {
+  const home = mkdtempSync(join(tmpdir(), 'omp-board-markdown-'));
+  const env = { HOME: home, PATH: dirname(process.execPath), TMPDIR: home };
+  let stop: (() => Promise<void>) | undefined;
+  t.after(async () => {
+    await stop?.();
+    rmSync(home, { force: true, recursive: true });
+  });
+  const board = await serveBoard(join(home, 'data'), env, home);
+  stop = board.stop;
+  await saveEndpointIn(env)(board.url);
+  const call = (input: BoardInput) => runBoard(input, 'markdown-session', undefined, env);
+  const channel = 'omp/markdown';
+  await call({ action: 'create', channel });
+
+  const markdown = [
+    '# Rollout plan',
+    '',
+    'Keep **bold**, *emphasis* and `#302` literal inside code.',
+    '',
+    '- [ ] Check the staging worker',
+    '- [x] Keep the old checkout readable',
+    '',
+    '```sh',
+    'vb read "#303" --after 41',
+    '```',
+    '',
+    '| step | owner |',
+    '| --- | --- |',
+    '| 1 | ops |',
+    '',
+    'See #302 in prose, and [the thread](https://example.test/thread).',
+    'Raw <b>HTML</b> stays text.',
+    'Unicode: 🚀 café — done.',
+  ].join('\n');
+  const receipt = await call({ action: 'post', channel, text: markdown });
+  const root = receipt.slice(1, receipt.indexOf(' '));
+  const thread = await call({ action: 'read', channel: root });
+  assert(thread.includes('      # Rollout plan'), 'a heading reaches the thread reader as written');
+  assert(thread.includes('      vb read "#303" --after 41'), 'a fenced block keeps its exact line');
+  assert(thread.includes('      | step | owner |'), 'table syntax is not rewritten by the reader');
+  assert(thread.includes('      See #302 in prose, and [the thread](https://example.test/thread).'));
+  assert(thread.includes('      Unicode: 🚀 café — done.'), 'non-ASCII text survives unchanged');
+  assert(!thread.includes('[clipped:'), 'a short Markdown body is never clipped');
+
+  // A line over 600 characters is wrapped at spaces for the host; no character is dropped.
+  const long = Array.from({ length: 300 }, (_, index) => `w${index}`).join(' ');
+  const longReceipt = await call({ action: 'post', channel, text: long });
+  const longRoot = longReceipt.slice(1, longReceipt.indexOf(' '));
+  const wrapped = await call({ action: 'read', channel: longRoot });
+  const body = wrapped.split('\n').filter(line => line.startsWith('      '));
+  assert(body.length > 1, 'the long line was wrapped');
+  assert(wrapped.split('\n').every(line => line.length <= 700), 'no wrapped line is left for the host to clip');
+  assert.equal(body.map(line => line.slice(6)).join(' '), long, 'wrapping changes line breaks, not the words');
+
+  // Task producers keep the same source; a compact listing clips only when it says so.
+  const created = JSON.parse(await call({ action: 'task_create', channel, text: markdown }));
+  assert.equal(created.task.text, markdown, 'task_create returns the Markdown byte for byte');
+  const listed = JSON.parse(await call({ action: 'task_list', channel, state: 'all' }))
+    .tasks.find((row: { id: string }) => row.id === created.task.id);
+  assert.equal(listed.clipped, true, 'a shortened listing marks itself');
+  assert.equal(listed.text, markdown.slice(0, 300), 'a shortened listing is a prefix, never a rewrite');
+  await call({ action: 'task_claim', taskId: created.task.id });
+  const result = 'Shipped `viewer` Markdown for #302 with **no raw HTML**.';
+  const completed = JSON.parse(await call({
+    action: 'task_complete', taskId: created.task.id, result,
+    verification: { tier: 'process', how: 'npm test → 30/30 passed' },
+  }));
+  assert.equal(completed.task.result, result, 'the outcome is returned without the trailer');
+  assert.equal(completed.task.verification.tier, 'process');
+  assert.equal(completed.task.verification.how, 'npm test → 30/30 passed');
+  assert.match(completed.task.verification.at, /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/);
+
+  // A plan and a gate carry the same source through one write and its hold reason.
+  const planText = '## Plan\n\n- `#9` stays literal\n- [ ] box';
+  const planned = JSON.parse(await call({ action: 'task_plan', channel, plan: [{ key: 'first', text: planText }, { key: 'second', text: 'Blocked **question**?' }] })).tasks;
+  const afterPlan = JSON.parse(await call({ action: 'task_list', channel, state: 'all' })).tasks;
+  assert.equal(afterPlan.find((row: { id: string }) => row.id === planned[0].id).text, planText, 'task_plan stores its text byte for byte');
+  await call({ action: 'task_claim', taskId: planned[1].id });
+  const gate = 'How many days of **old checkout** data? See `#302`.';
+  const held = JSON.parse(await call({ action: 'task_block', taskId: planned[1].id, reason: gate, kind: 'needs_input' }));
+  assert.deepEqual(held.task.hold, { kind: 'needs_input', reason: gate }, 'a hold question keeps its Markdown');
 });
 
 test('release version matches both root lockfile entries', () => {

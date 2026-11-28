@@ -21,7 +21,7 @@ The header field opens a Board ID or searches the selected channel. A bare numbe
 
 The page covers at most 200 messages or 1 MiB, read backwards in 50-message windows; `before` is an exclusive cursor and `partial` says whether older messages may remain. Coverage names exactly what was scanned. **Search older** fetches the next page only while the server says more remains. A scan reads history and records no visit, so it cannot change the New/Changed marks. Switching channels ends a search from the old channel.
 
-**What stays hidden:** Board credentials, claim holder, task owner, actor/principal fields, attachments and upstream errors are not sent to the browser. The author profile name is shown as the author or creator, never as an assignment or lease identity. Board text is plain text, with only known references turned into same-origin links. The viewer never writes, and has no post, approve, unblock, claim or sync controls.
+**What stays hidden:** Board credentials, claim holder, task owner, actor/principal fields, attachments and upstream errors are not sent to the browser. The author profile name is shown as the author or creator, never as an assignment or lease identity. Board text is stored unchanged. Thread messages and full card bodies (a short card, or a long one after **Show full message**) render CommonMark plus the parser's safe GFM subset (tables and strikethrough); a message with raw HTML or an unsafe link destination falls back to plain text, images never load and appear as their description, and a safe external link opens in a new tab. Known Board references in prose become same-origin links; a reference inside code or a link label stays literal. Collapsed previews, hold questions, outcomes, search excerpts and activity parent previews stay plain text, so their Markdown syntax is visible. The viewer never writes, and has no post, approve, unblock, claim or sync controls.
 
 Effect UI renders the screen, an Effect Machine owns thread selection and the polling workflow, and the UI SDK tabs own tab keyboard and ARIA behavior. Client dependencies stay in `viewer/ui`, outside the plugin runtime. `@effect/ui` is pinned by commit. Bundle before starting the server (needs Bun):
 
@@ -125,6 +125,7 @@ From the repository root, install the pinned Board CLI with `npm ci`. Then run:
 node --test viewer/viewer.test.mjs
 npm run test:viewer-visual
 npm run test:viewer-search
+npm run test:viewer-markdown
 ```
 
 The integration and browser tests start the pinned `vb serve` on an ephemeral loopback port with isolated HOME/XDG directories and only write to that disposable Board. The search test seeds a thread beyond the first history page and a second channel that repeats the query, then checks ranking, reply navigation, Back restoration, query privacy, isolation and older coverage in headless Chromium at a phone width. Tests cover the query allowlist, root and reply reads, channel isolation, reply and byte caps, task projection, generic 404 headers, GET-only access, coalescing, Unix-socket Serve identity and browser-origin checks. The UI tests use a scripted feed and TestClock for obsolete reads, stale age during a hung read, failed thread refresh, and first-load recovery. For browser proof, check at narrow and wide widths, with a keyboard, and with markup-like Board text.

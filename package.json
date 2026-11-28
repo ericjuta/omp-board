@@ -39,7 +39,8 @@
     "build:viewer": "npm --prefix viewer/ui ci && npm --prefix viewer/ui run build",
     "test:viewer-visual": "node --test test/viewer-visual.test.mjs",
     "test:viewer-search": "node --test test/viewer-search.test.mjs",
-    "test:coordination": "npm run build:viewer && effect-tsgo tsrs --noEmit -p viewer/ui/tsconfig.json && npm --prefix viewer/ui test && effect-tsgo tsrs --noEmit -p dispatcher/tsconfig.json && effect-tsgo tsrs --noEmit -p publisher/tsconfig.json && effect-tsgo tsrs --noEmit -p eval/consensus/tsconfig.json && node --test dispatcher/*.test.ts publisher/*.test.ts viewer/*.test.mjs test/viewer-visual.test.mjs test/viewer-search.test.mjs eval/consensus/*.test.ts"
+    "test:viewer-markdown": "node --test test/viewer-markdown-e2e.test.mjs",
+    "test:coordination": "npm run build:viewer && effect-tsgo tsrs --noEmit -p viewer/ui/tsconfig.json && npm --prefix viewer/ui test && effect-tsgo tsrs --noEmit -p dispatcher/tsconfig.json && effect-tsgo tsrs --noEmit -p publisher/tsconfig.json && effect-tsgo tsrs --noEmit -p eval/consensus/tsconfig.json && node --test dispatcher/*.test.ts publisher/*.test.ts viewer/*.test.mjs test/viewer-visual.test.mjs test/viewer-search.test.mjs test/viewer-markdown-e2e.test.mjs eval/consensus/*.test.ts"
   },
   "dependencies": {
     "@effect/platform-node": "4.1.7",

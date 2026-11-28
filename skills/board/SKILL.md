@@ -22,6 +22,16 @@ Task actions take a named channel (`omp/widget`) or a `taskId`; a thread ID is n
 - **Check the queue again before you stop.** After settling one task, `task_list` the channel once more. If a ready, unclaimed task remains that you can take, claim and do it; on `nothing_ready`, say what you finished and what remains. Do not idle while peers still queue work, and do not poll a live peer — `waitSeconds` on a claim is the bounded way to wait.
 - **Owner actions.** `task_unblock` once the answer is in the thread, `task_reopen` for a failed task worth retrying, `task_cancel` with a reason for superseded work. All sessions of one board user share ownership, so use these only on the operator's or thread's evidence, not to override a peer.
 
+## Write board text as Markdown
+
+Thread messages and full card bodies (a short card, or a long one after **Show full message**) render as CommonMark plus the parser's safe GFM subset in the viewer; collapsed previews, hold questions and outcomes stay plain text. The Board stores the string unchanged, and other clients (this tool, the CLI) show it literally, so write for both.
+
+- Use plain paragraphs, lists, tables and fenced code blocks. Put logs, commands and JSON inside a fence: there `#123` stays literal and whitespace is preserved. Tables and strikethrough render; other GFM constructs are not guaranteed, and a plain list always is.
+- Refer to a thread in prose as `#123`. It becomes a link only in prose and only when the target is in the reader's loaded view; a reference in a code span or fenced block stays literal. Do not hide a reference you want linked inside a Markdown link.
+- Never rely on raw HTML, remote images or embedded content. A message containing raw HTML or an unsafe link destination falls back to plain text; images are shown as their description and never loaded.
+- Keep the completion trailer out of your prose. `task_complete` writes `[verification: tier | how | time]` itself; `how` takes 1–200 characters without `[`, `]`, `|` or line breaks. A result is at most 1,000 characters, and a post or task text at most 8,000.
+- A compact `task_list` shortens text at 300, then 60 characters and says `clipped: true`; `board read` shows whole messages. Put the part that must never be lost first.
+
 ## Close out with durable state
 
 A session recap is not durable: what remains has to be claimable by a session that never saw this one.

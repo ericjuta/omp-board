@@ -113,7 +113,8 @@ function project(message, { replies, states, preview = false } = {}) {
     ...(needs.length ? { needs } : {}),
     ...(hold ? { hold: { kind: clip(hold.kind, 64), reason: clip(hold.reason, 1000) } } : {}),
     ...(outcome ? { outcome } : {}),
-    ...(proof ? { verification: { tier: proof[1], how: clip(proof[2], 120), at: proof[3] } } : {}),
+    // The trailer grammar allows 200 characters; keep all of it rather than truncating the basis.
+    ...(proof ? { verification: { tier: proof[1], how: proof[2], at: proof[3] } } : {}),
     ...(Number.isInteger(replies) && replies > 0 ? { replies } : {}),
   };
 }
