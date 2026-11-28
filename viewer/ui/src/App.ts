@@ -3,9 +3,9 @@ import { Html } from "@effect/ui/html"
 import { Machine } from "@typeonce/effect-machine"
 import { Effect, Schema, Stream } from "effect"
 import { ageSeconds, FeedEvents, FeedState, freshness, sameTarget, ViewerMachine } from "./machine.ts"
-import { baseOf, canonicalThread, currentRoute, digits, href, refId, Route, routeEvent, targetForRoute, targetOf, threadHref, viewNames, views } from "./navigation.ts"
+import { backTo, baseOf, canonicalThread, currentRoute, digits, href, openDocument, refId, Route, routeEvent, targetForRoute, targetOf, threadHref, viewNames, views } from "./navigation.ts"
 import type { Entry, Snapshot } from "./snapshot.ts"
-import { cardId, changesSince, compareLease, disclosureKey, duration, leaseSeconds, leaseWindowElapsed, leaseWindowSeconds, nextLease, nextStep, visitOf, visitStorageKey, waitingDetail } from "./presentation.ts"
+import { cardId, changesSince, compareLease, disclosureKey, duration, leaseSeconds, leaseWindowElapsed, leaseWindowSeconds, nextLease, nextStep, scopeName, visitOf, visitStorageKey, waitingDetail } from "./presentation.ts"
 import type { CardScope } from "./presentation.ts"
 import { captureReadingAnchor, FocusElement, NavigateTo, ReadingAnchor, RecordVisit, RestoreReadingAnchor, RevealDisclosure } from "./viewport.ts"
 import { fetchHistory, SearchDocument } from "./history.ts"
@@ -116,6 +116,8 @@ interface Context {
   expanded: ReadonlySet<string>
   /** Ids that appeared or moved since the previous visit; empty without a record. */
   delta: { fresh: ReadonlySet<string>; moved: ReadonlySet<string> }
+  /** The exact document whose thread is open, so its row can show the selection. */
+  open: string
   refScope?: string
 }
 const openHref = (ctx: Context, id: string) => {
@@ -126,7 +128,8 @@ const openHref = (ctx: Context, id: string) => {
 const openLink = (h: Html.H<Message>, ctx: Context, id: string, label: string) => h.a.attr("data-route", "").attr("href", openHref(ctx, id)).children(label)
 const idLink = (h: Html.H<Message>, ctx: Context, id: string) => openLink(h, ctx, id, `#${id}`).class("mono")
 const primary = (h: Html.H<Message>, ctx: Context, entry: Entry, scope: string) =>
-  idLink(h, ctx, entry.id).id(`${scope}-link-${entry.id}`).class("mono primary").attr("aria-label", `Open thread for #${entry.id}`)
+  idLink(h, ctx, entry.id).id(`${scope}-link-${entry.id}`).class("mono primary")
+    .attr("aria-label", `Open thread for #${entry.id} in ${scopeName(scope)}`)
 
 // Split only known references. Text from Board is always a child string, never markup, a URL, or a style.
 function linked(h: Html.H<Message>, ctx: Context, text: string) {
@@ -207,9 +210,12 @@ function preview(h: Html.H<Message>, ctx: Context, entry: Entry, scope: CardScop
   const long = entry.text.length > 100 || entry.text.split("\n").length > 4
   const clamped = long && !expanded
   const label = expanded ? "Show less" : "Show full message"
+  // The same task can be open in the list rail and the thread's goal list, so the
+  // scope is part of the accessible name; both controls stay distinct to a reader.
+  const where = scopeName(scope)
   const toggle = (domId: string, position: "start" | "end") => h.button.id(domId).class("disclosure").attr("type", "button")
     .attr("aria-expanded", String(expanded)).attr("aria-controls", id)
-    .attr("aria-label", expanded ? `Show less of message #${entry.id} (${position} of message)` : `Show full message #${entry.id}`)
+    .attr("aria-label", expanded ? `Show less of message #${entry.id} (${position} of message, ${where})` : `Show full message #${entry.id} (${where})`)
     .on("click", () => Msg.Toggle({ key, button })).children(label)
   return h.div.class("preview").children(
     // Both controls return to the leading toggle after collapse.
@@ -221,8 +227,11 @@ function preview(h: Html.H<Message>, ctx: Context, entry: Entry, scope: CardScop
 }
 
 function cards(h: Html.H<Message>, ctx: Context, entries: ReadonlyArray<Entry>, scope: CardScope, empty: string) {
-  return entries.length ? h.ul.class("cards").children(entries.map(entry =>
-    h.li.key(entry.id).id(cardId(scope, entry.id)).attr("data-reading-card", "").class(`card${entry.hold ? " gate" : ""}`).children(
+  return entries.length ? h.ul.class("cards").children(entries.map(entry => {
+    const selected = ctx.open !== "" && ctx.open === entry.id
+    return h.li.key(entry.id).id(cardId(scope, entry.id)).attr("data-reading-card", "")
+      .class(`card${entry.hold ? " gate" : ""}${selected ? " is-selected" : ""}`)
+      .attr("aria-current", selected ? "true" : undefined).children(
       question(h, ctx, entry, scope),
       preview(h, ctx, entry, scope, "task-title"),
       verification(h, entry),
@@ -233,7 +242,8 @@ function cards(h: Html.H<Message>, ctx: Context, entries: ReadonlyArray<Entry>, 
         Number.isFinite(Date.parse(entry.at)) ? h.time.class("caption mono").attr("datetime", entry.at).attr("title", entry.at)
           .children(`Created ${taskDate.format(new Date(entry.at))} · ${ago(ctx.now, entry.at)}`) : null),
       hint(h, entry), needs(h, ctx, entry, scope), lease(h, entry, ctx.now, false), scope === "overview" ? null : labels(h, entry)
-    ))) : h.p.class("empty").children(empty)
+    )
+  })) : h.p.class("empty").children(empty)
 }
 const cappedOpen = (h: Html.H<Message>, snapshot: Snapshot) => snapshot.openCapped
   ? h.p.class("caption").children("Open-task counts and lists cover only the 50 oldest open tasks.") : null
@@ -326,7 +336,10 @@ function activity(h: Html.H<Message>, ctx: Context, snapshot: Snapshot, filter: 
         const parentId = entry.replyTo && (!parent || parent.id === entry.replyTo) ? entry.replyTo : entry.rootId
         const text = parent?.text.trim().replace(/\s+/g, " ") || "Preview unavailable"
         const summary = text.length > 160 ? `${text.slice(0, 159)}…` : text
-        return h.li.key(entry.id).id(cardId("activity", entry.id)).attr("data-reading-card", "").class(`activity-row${entry.hold ? " gate" : ""}`).children(
+        const selected = ctx.open !== "" && ctx.open === entry.id
+        return h.li.key(entry.id).id(cardId("activity", entry.id)).attr("data-reading-card", "")
+          .class(`activity-row${entry.hold ? " gate" : ""}${selected ? " is-selected" : ""}`)
+          .attr("aria-current", selected ? "true" : undefined).children(
           h.div.class("activity-time").children(time(h, entry.at), h.span.class("caption").children(dateLabel(entry.at))),
           h.div.class("activity-body").children(
             h.div.class("meta").children(primary(h, ctx, entry, "activity"),
@@ -342,11 +355,11 @@ function activity(h: Html.H<Message>, ctx: Context, snapshot: Snapshot, filter: 
   )
 }
 
-function discussion(h: Html.H<Message>, ctx: Context, feed: FeedState) {
+function discussion(h: Html.H<Message>, ctx: Context, feed: FeedState, backLabel: string) {
   const found = feed.snapshot?.thread
   const thread = ctx.route.reply && found?.root.id !== ctx.route.thread ? undefined : found
   const ownId = `thread-${ctx.route.thread}`
-  const back = h.a.attr("data-route", "").attr("data-back", "").attr("href", href(baseOf(ctx.route))).children(`Back to ${viewNames[ctx.route.view]}`)
+  const back = h.a.attr("data-route", "").attr("data-back", "").attr("href", href(baseOf(ctx.route))).children(backLabel)
   if (!thread) return h.section.class("thread").children(back, h.h2.id(ownId).attr("tabindex", "-1").children("Thread"),
     h.p.class("empty").children(feed.problem === "not-found" ? "Thread not found in this channel." : feed.problem ? "Thread unavailable · retrying." : "Loading thread…"))
   const messages = [thread.root, ...thread.replies]
@@ -396,7 +409,7 @@ const resultHref = (route: Route, document: SearchDocument) =>
  * what was scanned, and Search older appears only while the server says more
  * remains. Nothing here records a visit or writes a query anywhere.
  */
-function searchResults(h: Html.H<Message>, route: Route, search: SearchState) {
+function searchResults(h: Html.H<Message>, route: Route, search: SearchState, open: string) {
   const hits = rank(search.documents, search.query)
   const shown = hits.slice(0, maxShownResults)
   const loading = search.phase === "loading"
@@ -417,7 +430,9 @@ function searchResults(h: Html.H<Message>, route: Route, search: SearchState) {
     hits.length ? h.ol.class("results").children(shown.map(hit => {
       const document = hit.document
       const inThread = document.thread !== document.id ? ` in thread #${document.thread}` : ""
-      return h.li.key(document.id).class("result").children(
+      const selected = open !== "" && document.id === open
+      return h.li.key(document.id).class(`result${selected ? " is-selected" : ""}`)
+        .attr("aria-current", selected ? "true" : undefined).children(
         h.div.class("meta").children(
           h.a.attr("data-route", "").attr("href", resultHref(route, document)).id(`search-result-${document.id}`)
             .attr("aria-label", `Open #${document.id}${inThread}: ${document.title || "Untitled"}`).class("result-link").children(
@@ -546,7 +561,8 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
     const channel = snapshot?.channel || route.channel || model.channels[0] || ""
     const visit = visitOf(model.visits, channel)
     const delta = changesSince([...entries.values()], visit)
-    const ctx: Context = { route, entries, now, channel, expanded: new Set(model.expanded), delta }
+    const open = openDocument(route)
+    const ctx: Context = { route, entries, now, channel, expanded: new Set(model.expanded), delta, open }
     // The count covers exactly the rows this view renders, so following it never shows a different set.
     const visible = !snapshot ? [] : route.thread
       ? snapshot.thread ? [snapshot.thread.root, ...snapshot.thread.replies, ...snapshot.thread.goalTasks] : []
@@ -557,11 +573,24 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
     const summary = changesSince([...new Map(visible.map(entry => [entry.id, entry])).values()], visit)
     const status = freshness(shown, now)
     const readFailed = shown.failed || shown.problem
-    const content = route.thread ? discussion(h, ctx, shown) : snapshot
+    const list = snapshot
       ? route.view === "overview" ? overview(h, ctx, snapshot) : route.view === "queue" ? queue(h, ctx, snapshot)
         : route.view === "settled" ? settledList(h, ctx, snapshot) : activity(h, ctx, snapshot, model.filter)
-      : h.section.class("section-heading").children(h.h2.children(viewNames[route.view]), h.p.class("empty").children(shown.problem ? "Waiting for a successful Board read." : "Reading Board…"))
-    const searching = !route.thread && model.search.phase !== "idle"
+      : null
+    const searchActive = model.search.phase !== "idle"
+    const threadPane = discussion(h, ctx, shown, backTo(route, searchActive))
+    // A thread shares the page with the list or the results it came from. The rail
+    // is display:none below the split breakpoint, so a phone reads one column.
+    const content = route.thread
+      ? snapshot || searchActive
+        ? h.div.class("workspace").children(
+            h.div.class("pane-list").attr("data-rail", "").children(
+              searchActive ? searchResults(h, route, model.search, open) : list),
+            h.div.class("pane-detail").attr("data-pane", "detail").children(threadPane))
+        : threadPane
+      : searchActive ? searchResults(h, route, model.search, open)
+        : list ?? h.section.class("section-heading").children(h.h2.children(viewNames[route.view]),
+          h.p.class("empty").children(shown.problem ? "Waiting for a successful Board read." : "Reading Board…"))
     return h.div.class("shell").children(
       h.a.class("skip").attr("href", "#main").children("Skip to main content"),
       h.header.class("masthead").children(
@@ -586,12 +615,13 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
               .attr("aria-current", name === channel ? "true" : "false").children(name))) : null
         )
       ),
-      // Search is a mode: its results take the main region until cleared, and a thread opened from them replaces it.
-      searching ? h.main.id("main").attr("tabindex", "-1").children(searchResults(h, route, model.search))
+      // Search owns the main region until cleared; a thread opened from it shares the workspace.
+      searchActive ? h.main.id("main").attr("tabindex", "-1").children(content)
         : Tabs(h).value(route.view).on("valuechange", () => undefined, { preventDefault: true }).children(
           TabsList(h).attr("aria-label", "Board views").children(views.map(view => Tab(h).key(view).attr("value", view).children(
             h.a.attr("data-route", "").attr("href", href({ ...baseOf(route), view })).children(viewNames[view])))),
-          h.main.id("main").attr("tabindex", "-1").children(views.map(view => TabsPanel(h).key(view).attr("value", view).attr("data-list-view", !route.thread && snapshot && view === route.view ? view : "")
+          h.main.id("main").attr("tabindex", "-1").children(views.map(view => TabsPanel(h).key(view).attr("value", view)
+            .attr("data-list-view", !route.thread && snapshot && view === route.view ? view : undefined)
             .children(view === route.view ? content : null)))
         )
     )

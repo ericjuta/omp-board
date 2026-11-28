@@ -4,6 +4,8 @@ import type { Entry } from "./snapshot.ts"
 export type CardScope = "overview" | "queue" | "settled" | "activity" | "goal"
 export const cardId = (scope: CardScope, id: string) => `${scope}-card-${id}`
 export const disclosureKey = (channel: string, scope: CardScope, id: string) => `${channel}:${scope}:${id}`
+/** The same task can sit in the list rail and the thread's goal list; controls name their scope. */
+export const scopeName = (scope: string) => scope === "goal" ? "goal tasks" : scope
 
 export function leaseSeconds(until: string | undefined, now: number) {
   const expires = Date.parse(until ?? "")

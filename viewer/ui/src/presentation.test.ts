@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
   cardId, changesSince, disclosureKey, duration, leaseSeconds, leaseWindowElapsed, leaseWindowSeconds, maxChannels, maxRemembered,
-  nextLease, nextStep, readVisits, recordVisit, visitOf, waitingDetail
+  nextLease, nextStep, readVisits, recordVisit, scopeName, visitOf, waitingDetail
 } from "./presentation.ts"
 import type { Entry } from "./snapshot.ts"
 
@@ -159,6 +159,12 @@ test("a visit record merges its channel, keeps other channels, and stays bounded
   assert.equal(Object.keys(readVisits(rotated)).length, maxChannels)
   assert.equal(visitOf(rotated, `acme/c${maxChannels + 4}`)?.at, at((maxChannels + 4) * 1_000))
   assert.equal(visitOf(rotated, "acme/c0"), undefined)
+})
+
+test("a control names its list, so the same task in the rail and the goal list stays distinct", () => {
+  assert.equal(scopeName("goal"), "goal tasks")
+  assert.equal(scopeName("overview"), "overview")
+  assert.notEqual(scopeName("goal"), scopeName("overview"))
 })
 
 test("card and disclosure keys survive a state change but are scoped to their list (and channel for disclosure state)", () => {

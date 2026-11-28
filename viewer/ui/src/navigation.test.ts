@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { baseOf, href, refId, routeFrom, targetForRoute, targetOf, threadHref } from "./navigation.ts"
+import { backTo, baseOf, href, openDocument, refId, routeFrom, targetForRoute, targetOf, threadHref } from "./navigation.ts"
 
 const parse = (url: string) => routeFrom(new URL(url, "http://viewer.invalid"))
 
@@ -30,6 +30,19 @@ test("an ID field accepts what people paste and refuses everything else", () => 
   assert.equal(refId("248x"), undefined)
   assert.equal(refId("#12 48"), undefined)
   assert.equal(refId("1".repeat(129)), undefined)
+})
+
+test("the open document is the selected reply, or the thread root", () => {
+  assert.equal(openDocument(parse("/live")), "")
+  assert.equal(openDocument(parse("/live?thread=35")), "35")
+  assert.equal(openDocument(parse("/live?thread=35#reply-84")), "84")
+  assert.equal(openDocument(parse("/live?view=activity&thread=35#reply-84")), "84")
+})
+
+test("Back names the list it returns to, or the active search results", () => {
+  assert.equal(backTo(parse("/live?view=activity"), false), "Back to Activity")
+  assert.equal(backTo(parse("/live?view=queue"), false), "Back to Queue")
+  assert.equal(backTo(parse("/live?view=activity"), true), "Back to results")
 })
 
 test("a jumped thread keeps the list it came from, and drops any reply fragment", () => {

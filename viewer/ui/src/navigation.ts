@@ -24,6 +24,10 @@ export function targetForRoute(route: Route, feed: FeedState): Target {
 }
 
 export const baseOf = (route: Route): Route => ({ ...route, thread: "", reply: "" })
+/** The exact document a route has open: the selected reply, or the thread root. */
+export const openDocument = (route: Route): string => route.reply || route.thread
+/** What the Back control returns to: the active search results, or the list it came from. */
+export const backTo = (route: Route, results: boolean): string => results ? "Back to results" : `Back to ${viewNames[route.view]}`
 export const href = ({ channel, view, thread, reply }: Route) => {
   const query = new URLSearchParams()
   if (channel) query.set("channel", channel)
@@ -82,20 +86,46 @@ export function canonicalThread(root: string) {
 
 // Effects occur only on navigation, never on a poll. Rendering may be asynchronous;
 // wait for the destination link/header to appear, not for an arbitrary timer.
-interface Reveal { id?: string; top?: number; list?: Route["view"]; threadRoute?: string }
-const revealReply = (route: Route) => reveal({ id: `reply-${route.reply}`, threadRoute: href(route) })
+interface Reveal { id?: string; top?: number; list?: Route["view"]; threadRoute?: string; animate?: boolean }
+const revealReply = (route: Route, animate = false) => reveal({
+  id: `reply-${route.reply}`, threadRoute: href(route), ...(animate ? { animate: true } : {})
+})
 let pending: Reveal | undefined
 let observer: MutationObserver | undefined
 let frame = 0
+/** The split pane that owns an element, else the nearest ancestor that scrolls on its own. */
+export function scrollContainer(element: Element): HTMLElement | undefined {
+  const pane = element.closest<HTMLElement>("[data-pane]")
+  // Below the split breakpoint the pane is static, so the page itself scrolls.
+  if (pane && /(auto|scroll)/.test(getComputedStyle(pane).overflowY)) return pane
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    const style = getComputedStyle(node)
+    if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 1) return node
+  }
+  return undefined
+}
+/** A short compositor-only entry for a thread opened by a pointer; never on a poll or a keyboard open. */
+function enter(el: HTMLElement) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return
+  // The pane exists while the thread loads, so the entry does not depend on read timing.
+  const target = el.closest<HTMLElement>("[data-pane]") ?? el.closest<HTMLElement>("[data-thread-route]")
+  target?.animate(
+    [{ opacity: .55, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }],
+    { duration: 160, easing: "cubic-bezier(0.23, 1, 0.32, 1)" }
+  )
+}
 function reveal(request: Reveal) {
   pending = request
   const apply = () => {
     cancelAnimationFrame(frame)
     frame = requestAnimationFrame(() => {
       if (!pending) return
+      // Back to a list or search results must wait until the thread workspace has unmounted;
+      // the split rail reuses card/result IDs while the thread view is still on screen.
+      if (pending.list && document.querySelector("[data-rail]")) return
       let el = pending.id ? document.getElementById(pending.id) : document.getElementById("main")
       if (pending.id && !el?.getClientRects().length) {
-        if (!pending.list || !document.querySelector(`[data-list-view="${pending.list}"]`)) return
+        if (!pending.list || !document.querySelector(`[data-list-view="${pending.list}"], .search-results`)) return
         el = document.getElementById("main")
       }
       // A same-thread reply might already be mounted. Wait until the DOM
@@ -106,14 +136,28 @@ function reveal(request: Reveal) {
       const active = document.activeElement
       if (pending.id || active === document.body || active === null) el?.focus({ preventScroll: true })
       if (pending.top !== undefined) window.scrollTo(0, pending.top)
-      else el?.scrollIntoView({ block: "start" })
+      if (el) {
+        // Opening a thread keeps its Back control in view; a reply still lands at the top.
+        const anchor = pending.id?.startsWith("thread-") ? el.closest<HTMLElement>("[data-thread-route]") ?? el : el
+        // A split view scrolls its own pane; only the page itself uses the stored scrollY.
+        const container = scrollContainer(anchor)
+        if (container) container.scrollTop += anchor.getBoundingClientRect().top - container.getBoundingClientRect().top
+        else if (pending.top === undefined) anchor.scrollIntoView({ block: "start" })
+        if (pending.animate) enter(el)
+        // A thread narrows the list into a rail. Keep the row it opened in view.
+        const row = pending.id?.startsWith("thread-") ? document.querySelector<HTMLElement>('[data-rail] [aria-current="true"]') : null
+        if (row?.getClientRects().length) {
+          const rect = row.getBoundingClientRect()
+          if (rect.top < 0 || rect.bottom > window.innerHeight) row.scrollIntoView({ block: "center" })
+        }
+      }
       pending = undefined
       observer?.disconnect()
     })
   }
   observer?.disconnect()
   observer = new MutationObserver(apply)
-  observer.observe(document.getElementById("app")!, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "data-thread-route"] })
+  observer.observe(document.getElementById("app")!, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "data-thread-route", "data-list-view"] })
   apply()
 }
 
@@ -127,7 +171,7 @@ export function installNavigation() {
     const { focus, top } = place()
     if (focus) reveal({ id: focus, top: top ?? 0, ...(route.thread ? { threadRoute: href(route) } : { list: route.view }) })
     else if (route.reply) revealReply(route)
-    else reveal({ ...(route.thread ? { id: `thread-${route.thread}` } : {}), top: top ?? 0 })
+    else reveal({ ...(route.thread ? { id: `thread-${route.thread}` } : { list: route.view }), top: top ?? 0 })
   })
   document.addEventListener("click", event => {
     const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[data-route], a[data-jump]") : null
@@ -159,8 +203,10 @@ export function installNavigation() {
     const depth = !current.thread && href(current) === list ? 1 : previous.list === list && previous.depth ? previous.depth + 1 : 0
     history.pushState({ viewer: next.thread && depth ? { depth, list } : {} }, "", url)
     routeChanged()
-    if (next.reply) revealReply(next)
-    else if (next.thread) reveal({ id: `thread-${next.thread}` })
+    // Keyboard activation reports detail 0, so it stays still; a pointer open may enter.
+    const pointer = event.detail > 0
+    if (next.reply) revealReply(next, pointer && !document.querySelector("[data-thread-route]"))
+    else if (next.thread) reveal({ id: `thread-${next.thread}`, ...(pointer ? { animate: true } : {}) })
     else if (link.getAttribute("role") !== "tab") reveal({ id: "main", top: 0 })
     else reveal({ top: 0 })
   })
