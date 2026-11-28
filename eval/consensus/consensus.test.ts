@@ -30,6 +30,8 @@ test('three sessions ratify in the goal thread, and only then does the launcher 
   const steps = brief(channel, goal, 'operator');
   for (const part of [`do=${goal}:position:operator`, `do=${goal}:review`, `do=${goal}:vote:operator`, `"channel":"${goal}"`]) assert(steps.includes(part), part);
   assert(!/\b35\b|<lens>/.test(steps), 'the skill\'s example goal and lens placeholder are filled in');
+  assert.match(steps, /while still holding that same claim/i);
+  assert.match(steps, /do not release between posting and completing/i);
 
   // The graph does the sequencing: nobody reviews, drafts or votes early.
   const early = board.as('agreed:early');

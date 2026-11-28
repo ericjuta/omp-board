@@ -47,13 +47,13 @@ function session(lens: Lens, cwd: string, env: NodeJS.ProcessEnv, request: objec
     // The runner prints one safe line on failure; provider and credential detail never reaches its stderr.
     if (code !== 0) { settle({ lens, error: stderr.trim().split('\n').at(-1)?.slice(0, 200) || `session exited with status ${code}` }); return; }
     try {
-      const output = JSON.parse(stdout) as { model: string; stopReason: string; speaker: string; final: string; usage: Usage; trace: Trace };
+      const output = JSON.parse(stdout) as { model: string; stopReason: string; infrastructureError?: string; speaker: string; final: string; usage: Usage; trace: Trace };
       if (output.model !== model) throw new Error(`served by ${output.model}`);
       settle({
         lens, speaker: output.speaker, final: output.final, usage: output.usage, trace: output.trace,
         calls: output.trace.filter(entry => entry.role === 'assistant').length,
         // A turn cut off inside a tool call still returns its last message; that is not a session that finished.
-        ...(output.stopReason === 'stop' ? {} : { error: `the turn did not end (${output.stopReason})` }),
+        error: output.infrastructureError ?? (output.stopReason === 'stop' ? undefined : `the turn did not end (${output.stopReason})`),
       });
     } catch (error) { settle({ lens, error: error instanceof Error ? error.message : 'unreadable session output' }); }
   });
@@ -78,7 +78,8 @@ try {
     return session(lens, cwd, env, { url: board.url, model, prompt: brief(channel, goal, lens), timeoutMs: timeoutSeconds * 1000, maxDispatches, skills: ['board', 'board-consensus'] });
   }));
   const verdict = grade(board.ledger(), goal);
-  const closing = await close(launcher, goal, verdict);
+  const sessionFailed = outcomes.some(({ error }) => error !== undefined);
+  const closing = sessionFailed ? undefined : await close(launcher, goal, verdict);
   if (values.traces) {
     mkdirSync(values.traces, { recursive: true });
     for (const { lens, trace } of outcomes) if (trace) writeFileSync(join(values.traces, `${lens}.json`), JSON.stringify(trace, null, 1));
@@ -94,7 +95,7 @@ try {
     costUSD: Number(usage.reduce((sum, { cost }) => sum + cost.total, 0).toFixed(4)),
   }, null, 1));
   // 0: the record is complete (ratified, or dissent recorded). 1: a step is missing or misplaced. 2: a session did not run to the end.
-  exit = outcomes.some(({ error }) => error !== undefined) ? 2 : verdict.complete ? 0 : 1;
+  exit = sessionFailed ? 2 : verdict.complete ? 0 : 1;
 } finally {
   await board.stop();
 }

@@ -1,3 +1,4 @@
+import { turnFailure, type TurnBoundary } from './turn-health.ts';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -41,6 +42,7 @@ export interface SessionResult {
   servedModel: { provider: string; id: string };
   usage: Usage;
   turns: Array<{ servedModel: SessionResult['servedModel']; usage: Usage; stopReason: AssistantMessage['stopReason'] }>;
+  infrastructureError?: string;
   toolEvents: ToolEvent[];
   finalOutput: string;
   speaker: string;
@@ -186,7 +188,16 @@ async function invokeSession({ board, prompt, model: selector, timeoutMs = 85_00
   const args = new Map<string, unknown>();
   const visible = (content: Array<{ type: string; text?: string }> = []) =>
     content.filter(block => block.type === 'text').map(block => block.text).join('\n');
+  let streamedToolStarts = 0;
+  let streamedToolEnds = 0;
+  let boundary: TurnBoundary | undefined;
   const unsubscribe = session.agent.subscribe(event => {
+    if (event.type === 'message_start' && event.message.role === 'assistant') {
+      streamedToolStarts = streamedToolEnds = 0;
+    } else if (event.type === 'message_update') {
+      if (event.assistantMessageEvent.type === 'toolcall_start') streamedToolStarts++;
+      if (event.assistantMessageEvent.type === 'toolcall_end') streamedToolEnds++;
+    }
     if (event.type === 'tool_execution_start' || event.type === 'tool_execution_end') {
       toolEvents.push(structuredClone(event));
       if (event.type === 'tool_execution_start') args.set(event.toolCallId, structuredClone(event.args));
@@ -194,11 +205,14 @@ async function invokeSession({ board, prompt, model: selector, timeoutMs = 85_00
         toolCallId: event.toolCallId, args: args.get(event.toolCallId), isError: !!event.isError });
     } else if (event.type === 'message_end' && event.message.role === 'assistant') {
       responses.push(event.message);
+      boundary = { stopReason: event.message.stopReason, streamedToolStarts, streamedToolEnds,
+        finalToolCalls: event.message.content.filter(block => block.type === 'toolCall').length };
       trace.push({ role: 'assistant', content: visible(event.message.content as Array<{ type: string; text?: string }>),
-        toolCalls: event.message.content.filter(block => block.type === 'toolCall') });
+        toolCalls: event.message.content.filter(block => block.type === 'toolCall'), boundary });
     }
   });
-  const timer = setTimeout(() => session.agent.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; session.agent.abort(); }, timeoutMs);
   try {
     if (session.getActiveToolNames().sort().join(',') !== 'board,read' ||
         session.agent.state.tools.map(tool => tool.name).sort().join(',') !== 'board,read') {
@@ -225,9 +239,8 @@ async function invokeSession({ board, prompt, model: selector, timeoutMs = 85_00
     // expansion and the interactive prompt pipeline (including auxiliary models).
     await session.agent.prompt({ role: 'user', content: [{ type: 'text', text: prompt }], timestamp: Date.now() });
     const final = responses.at(-1);
-    if (!final || final.stopReason === 'error' || final.stopReason === 'aborted') {
-      throw new SessionInfrastructureError(`OMP did not complete the turn (${final?.stopReason ?? 'no response'}).`);
-    }
+    const infrastructureError = turnFailure(boundary, timedOut);
+    if (!final) throw new SessionInfrastructureError(infrastructureError ?? 'missing_assistant_response');
     const turns = responses.map(response => ({
       servedModel: { provider: response.upstreamProvider ?? response.provider, id: response.upstreamModel ?? response.model },
       usage: structuredClone(response.usage), stopReason: response.stopReason,
@@ -243,7 +256,7 @@ async function invokeSession({ board, prompt, model: selector, timeoutMs = 85_00
     }, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
     return {
-      requestedModel: `${model.provider}/${model.id}`, servedModel: turns.at(-1)!.servedModel, usage, turns, toolEvents,
+      requestedModel: `${model.provider}/${model.id}`, servedModel: turns.at(-1)!.servedModel, usage, turns, toolEvents, infrastructureError,
       speaker: sessionProfile(sessionId), trace,
       finalOutput: final.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n'),
     };
@@ -309,7 +322,7 @@ async function cli() {
   if (preflight) { console.log(JSON.stringify({ ok: true })); return; }
   if (!output) throw new SessionInfrastructureError('No session output.');
   console.log(JSON.stringify({ model: `${output.servedModel.provider}/${output.servedModel.id}`, stopReason: output.turns.at(-1)!.stopReason,
-    usage: output.usage, trace: output.trace, final: output.finalOutput, speaker: output.speaker, toolEvents: output.toolEvents }));
+    infrastructureError: output.infrastructureError, usage: output.usage, trace: output.trace, final: output.finalOutput, speaker: output.speaker, toolEvents: output.toolEvents }));
 }
 
 if ((import.meta as ImportMeta & { main?: boolean }).main) {

@@ -36,3 +36,8 @@ PYTHONPATH=eval/board-handoff/runner python3 -B -c 'from trial import oracle_che
 ```
 
 The second command exercises real task seeding, claims, readiness, settlement, and ledger readback on disposable loopback boards. It makes no provider calls and does not exercise model behavior or the OMP tool adapter.
+
+A native turn that does not end normally is an infrastructure error, not a
+handoff score. The runner reports text-only `toolUse` turns with a diagnostic
+code based on observed SDK events. Do not infer a provider or runner defect
+from token counts alone, or replay an uncertain Board write.

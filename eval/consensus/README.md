@@ -72,3 +72,13 @@ One run is one sample. It is a check that the workflow still works end to end, n
 ## Not covered
 
 A session that stops halfway, lease expiry, an amendment round after an objection, the "judge a build" rounds of the skill and the retro. The grader does not judge whether a position is true to its sources or whether a review checked anything. Starting the sessions is the harness's work here; in real use the operator starts them, and nothing on the board wakes a session.
+
+### Interrupted tool turns
+
+A final `toolUse` response is not a completed session. The shared runner records
+SDK-observed tool-start, tool-end and final tool-call counts in the optional
+trace. These distinguish no observed call, a start without an end, and an end
+without a call in the final message. They do not prove what the provider sent
+or why an event is missing. The report retains the observed usage and ledger
+findings, exits 2, and does not post a closing verdict on session errors.
+The runner does not replay an interrupted write.

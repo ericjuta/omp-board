@@ -419,6 +419,8 @@ def _run_case(case, model, run_turn):
                             peer_timer.join(timeout=budget(5))
                     if peer_error:
                         raise RuntimeError(f'peer script failed: {peer_error[0]}')
+                    if result.get('infrastructureError') or result.get('stopReason') != 'stop':
+                        raise RuntimeError(f"native turn infrastructure error: {result.get('infrastructureError') or result.get('stopReason') or 'missing stop reason'}")
                     if result['model'] != model:
                         raise RuntimeError(f"native served-model mismatch: requested {model!r}, got {result['model']!r}")
                     speaker, final = result['speaker'], result['final']
@@ -568,7 +570,7 @@ def _oracle_vb(case):
             elif kind != 'task.ready':
                 raise AssertionError(f'no native oracle for {kind}')
             # task.ready is emitted by vb when the last dependency completes.
-        return {'model': model, 'speaker': speaker, 'trace': [], 'usage': {'input': 0, 'output': 0},
+        return {'model': model, 'speaker': speaker, 'stopReason': 'stop', 'trace': [], 'usage': {'input': 0, 'output': 0},
                 'final': _oracle_text(expect.get('final_contains', ''))}
 
     assert len(case['prompts']) == 1, 'native task oracle expects one turn'
