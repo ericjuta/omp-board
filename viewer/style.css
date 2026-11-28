@@ -79,15 +79,19 @@ ul, ol { padding: 0; list-style: none; }
 .freshness #status { color: var(--text); }
 .channels, .details, .needs, .meta, .thread-nav, .head-tools { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem 1.25ch; }
 .head-tools { gap: .1rem 2.5ch; }
-/* Open a thread by the ID people paste from chat. The hint line exists only for a rejected entry. */
-.jump { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .15rem .75ch; }
-.jump input, .jump button { min-block-size: 24px; font: inherit; font-size: var(--small); color: var(--text); background: var(--desk); border: 1px solid var(--frame); border-radius: var(--radius-small); }
-.jump input { inline-size: 9ch; padding: 0 .5rem; }
-.jump input::placeholder { color: var(--muted); opacity: 1; }
-.jump button { padding: 0 .7rem; cursor: pointer; }
-.jump button:hover { background: var(--hover); }
-.jump .caption { flex-basis: 100%; color: var(--alert-line); }
-.jump .caption:empty { display: none; }
+/* Search words, or an ID to open. The hint line exists only for a rejected entry. */
+.search { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .15rem .75ch; }
+.search input, .search button { min-block-size: 24px; font: inherit; font-size: var(--small); color: var(--text); background: var(--desk); border: 1px solid var(--frame); border-radius: var(--radius-small); }
+.search input { inline-size: 22ch; padding: 0 .5rem; }
+.search input::placeholder { color: var(--muted); opacity: 1; }
+.search button { padding: 0 .7rem; cursor: pointer; }
+.search button:hover { background: var(--hover); }
+.search .caption { flex-basis: 100%; color: var(--alert-line); }
+.search .caption:empty { display: none; }
+@media (max-width: 32rem) {
+  .search { flex-basis: 100%; }
+  .search input { inline-size: auto; flex: 1 1 12ch; min-inline-size: 0; }
+}
 /* Since the previous visit: the words carry the meaning, the colour only reinforces it. */
 .delta { font-size: var(--small); }
 .chip { padding-inline: .45ch; border-radius: 4px; font-size: var(--small); }
@@ -213,3 +217,18 @@ ui-tabs-panel[hidden] { display: none; }
 .discussion .marked { background: var(--pick); border-radius: var(--radius-small); }
 .date { font-size: var(--small); color: var(--muted); }
 .missing-page p { margin-top: .45rem; }
+/* Search results: the query never leaves this browser; coverage names what was scanned. */
+.search-results { display: grid; gap: .5rem; padding: var(--pad); border: 1px solid var(--frame); border-radius: var(--radius); }
+.search-status { font-size: var(--small); color: var(--text); }
+.results { display: grid; border-block-start: 1px solid var(--frame); }
+.result { display: grid; gap: .2rem; min-inline-size: 0; padding: .5rem 0; }
+.result + .result { border-block-start: 1px solid var(--frame); }
+.result .meta { gap: .15rem 1ch; }
+.result-link { color: var(--title); font-weight: 600; }
+.result-link .mono { color: var(--link); font-weight: 400; }
+.excerpt { font-size: var(--small); color: var(--muted); }
+.excerpt mark { background: var(--pick); color: var(--text); border-radius: 2px; padding-inline: 1px; }
+.search-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.search-actions button { min-block-size: 24px; padding: 0 .7rem; font: inherit; font-size: var(--small); color: var(--text); background: var(--desk); border: 1px solid var(--frame); border-radius: var(--radius-small); cursor: pointer; }
+.search-actions button:hover:not(:disabled) { background: var(--hover); }
+.search-actions button:disabled { color: var(--muted); cursor: default; }

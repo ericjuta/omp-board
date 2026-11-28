@@ -82,6 +82,37 @@ test('only local, same-origin GET routes; concurrent tabs share success and fail
   assert.equal(reads, 2);
 });
 
+test('history reads one configured channel with a numeric cursor and sends no query', async t => {
+  const calls = [];
+  const reader = async () => ({ messages: [], tasks: [] });
+  reader.channels = ['omp/viewer'];
+  reader.readHistory = async (channel, before) => {
+    calls.push([channel, before]);
+    return { documents: [{ id: '9', thread: '9', title: 'A thread', text: 'the text' }], before: '9', partial: true };
+  };
+  const base = await start(t, reader);
+  assert.deepEqual(await noPrivateJson(await fetch(base + '/api/history')), {
+    documents: [{ id: '9', thread: '9', title: 'A thread', text: 'the text' }], before: '9', partial: true,
+  });
+  assert.deepEqual(calls, [['omp/viewer', undefined]]);
+  await noPrivateJson(await fetch(base + '/api/history?channel=omp%2Fviewer&before=9'));
+  assert.deepEqual(calls.at(-1), ['omp/viewer', '9']);
+  // A channel outside the operator's list, a cursor that is not a positive message ID,
+  // and a field another route owns are all a generic miss, not a board read.
+  for (const query of ['?channel=omp%2Fother', '?before=0', '?before=-1', '?before=1.5', '?before=abc',
+    '?before=1&before=2', '?before=', '?thread=1', '?view=overview', '?x=1']) {
+    await generic404(await fetch(base + '/api/history' + query));
+  }
+  assert.equal(calls.length, 2);
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']) {
+    const refused = await fetch(base + '/api/history', { method });
+    assert.equal(refused.status, 405, method);
+    await refused.arrayBuffer();
+  }
+  assert.equal((await fetch(base + '/api/history', { headers: { Origin: 'https://elsewhere.example' } })).status, 403);
+  assert.equal(calls.length, 2);
+});
+
 const serveHost = 'viewer.example.ts.net';
 const serveLogin = 'viewer@example.com';
 function serveStatus(options, headers) {
@@ -217,6 +248,21 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   }
   const allowedThread = await noPrivateJson(await fetch(`${base}/api/live?channel=omp%2Fsecond&thread=${foreignReply}`));
   assert.equal(allowedThread.thread.root.id, foreign);
+  // History is newest first, names each message's thread root, and shares the root's title.
+  const history = await noPrivateJson(await fetch(`${base}/api/history?channel=omp%2Fsecond`));
+  assert.deepEqual(history.documents, [
+    { id: foreignReply, thread: foreign, title: 'second channel handoff', text: 'second channel reply' },
+    { id: foreign, thread: foreign, title: 'second channel handoff', text: 'second channel handoff' },
+  ]);
+  assert.equal(history.before, null);
+  assert.equal(history.partial, false);
+  const beforeRoot = await noPrivateJson(await fetch(`${base}/api/history?channel=omp%2Fsecond&before=${foreignReply}`));
+  assert.deepEqual(beforeRoot.documents.map(item => item.id), [foreign]);
+  assert.equal(beforeRoot.before, null);
+  assert.equal(beforeRoot.partial, false);
+  const exhausted = await noPrivateJson(await fetch(`${base}/api/history?channel=omp%2Fsecond&before=${foreign}`));
+  assert.deepEqual(exhausted, { documents: [], before: null, partial: false });
+  await generic404(await fetch(`${base}/api/history?channel=omp%2Fother`));
   const read = () => fetch(base + '/api/live');
   assert.deepEqual((await noPrivateJson(await read())).messages, []);
   const id = await command('post', channel, 'handoff <script>not HTML</script>', '--no-sync');
@@ -320,6 +366,26 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   assert.ok(bounded.replies.length < 22 && bounded.replies.length > 0);
   assert.equal(bounded.replies[0].text, text, 'included thread messages are not truncated');
   assert.ok(Buffer.byteLength(JSON.stringify(bounded)) <= 512 * 1024);
+
+  // A large channel pages backward without overlap: newest first, a numeric cursor,
+  // and thread roots whose titles are the root's first line even when the root is older.
+  const newestPage = await noPrivateJson(await fetch(`${base}/api/history?channel=omp%2Fviewer`));
+  assert.ok(newestPage.documents.length > 0 && newestPage.documents.length <= 200);
+  assert.equal(newestPage.partial, true);
+  assert.match(newestPage.before, /^[1-9]\d{0,127}$/);
+  const ids = newestPage.documents.map(item => item.id);
+  assert.deepEqual(ids, [...ids].sort((a, b) => BigInt(b) > BigInt(a) ? 1 : -1));
+  for (const item of newestPage.documents) {
+    assert.ok(item.thread === item.id || BigInt(item.thread) < BigInt(item.id), item.id);
+    assert.equal(typeof item.title, 'string');
+    if (item.thread === many) assert.equal(item.title, 'Reply cap');
+    if (item.thread === large) assert.equal(item.title, 'Byte cap');
+  }
+  const olderPage = await noPrivateJson(await fetch(`${base}/api/history?channel=omp%2Fviewer&before=${newestPage.before}`));
+  assert.ok(olderPage.documents.length > 0);
+  assert.ok(olderPage.documents.every(item => BigInt(item.id) < BigInt(newestPage.before)));
+  const seen = new Set(newestPage.documents.map(item => item.id));
+  assert.ok(olderPage.documents.every(item => !seen.has(item.id)), 'pages do not overlap');
   await stop();
   const unavailable = await read();
   assert.equal(unavailable.status, 503);

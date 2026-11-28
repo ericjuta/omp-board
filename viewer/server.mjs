@@ -14,6 +14,14 @@ const TASK_PAGES = 4;
 const SETTLED_LIMIT = 10;
 const REPLY_LIMIT = 200;
 const THREAD_BYTES = 512 * 1024;
+// A history page is a bounded, newest-first slice of one channel: at most this many
+// documents and bytes, read backwards in small windows so each upstream read stays small.
+const HISTORY_LIMIT = 200;
+const HISTORY_BYTES = 1024 * 1024;
+const HISTORY_WINDOW = 50;
+const HISTORY_WINDOWS = 8;
+const HISTORY_TITLES = 16;
+const HISTORY_TITLE_CACHE = 512;
 const views = new Set(['overview', 'queue', 'settled', 'activity']);
 const threadId = /^\d{1,128}$/;
 const goalGroups = Symbol('goal groups');
@@ -57,6 +65,12 @@ async function boundedJson(response) {
 }
 
 const clip = (value, limit) => typeof value === 'string' ? value.slice(0, limit) : '';
+// A thread's title is its root's first line: enough to recognise a result, not a summary.
+const titleOf = text => {
+  if (typeof text !== 'string') return '';
+  const line = text.split(/\r?\n/, 1)[0].replace(/\s+/g, ' ').trim();
+  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
+};
 // The plugin appends this trailer to a completion result: tier, method, time.
 const verificationNote = /\[verification: (agent|process|human) \| ([^|\]]{1,200}) \| (\d{4}-\d\d-\d\dT\d\d:\d\dZ)\]$/;
 function project(message, { replies, states, preview = false } = {}) {
@@ -192,6 +206,113 @@ export function boardReader({ channel: configured, boardPort = 4100, configHome 
     }
   }
 
+  // Root titles for replies whose root is outside the page, remembered across requests so a
+  // discussion read once is not looked up again. Bounded: the map keeps the newest entries.
+  const titles = new Map();
+  function rememberTitle(id, title) {
+    if (titles.size >= HISTORY_TITLE_CACHE) titles.delete(titles.keys().next().value);
+    titles.set(id, title);
+  }
+
+  /**
+   * One channel's history, newest first, as `{documents, before, partial}`. `before` is a
+   * message ID: the page holds only messages older than it, and answers with the next such
+   * ID or null at the start of the channel. `partial` says older messages may remain.
+   *
+   * Board's message read pages forward from a cursor or returns the newest page; it has no
+   * backward cursor here. A backward page is therefore read as small ascending windows below
+   * the boundary, each window's positions no wider than its limit, so no window truncates.
+   */
+  async function readHistory(channel, before) {
+    if (!channels.includes(channel)) throw notFound;
+    const read = await connect();
+    const documents = [];
+    let bytes = 0;
+    let partial = false;
+    let covered = null;
+    const document = message => {
+      const id = clip(message.id, 128);
+      const parent = typeof message.re === 'string' && threadId.test(message.re) && message.re !== id
+        ? clip(message.re, 128) : id;
+      return { id, thread: parent, text: message.deleted ? '[Deleted]' : message.text };
+    };
+    // Messages are ascending; take them newest first. A message that does not fit leaves
+    // `covered` at the last one taken, so the next page resumes just below it.
+    const take = messages => {
+      for (let index = messages.length - 1; index >= 0; index--) {
+        const message = messages[index];
+        if (message.deleted) { covered = message.id; continue; }
+        const item = document(message);
+        const size = Buffer.byteLength(JSON.stringify(item)) + 1;
+        // A page always carries at least one document, so a single oversized message
+        // cannot stall the cursor; later documents stop at the byte budget.
+        if (documents.length > 0 && (documents.length >= HISTORY_LIMIT || bytes + size > HISTORY_BYTES)) {
+          partial = true;
+          return false;
+        }
+        documents.push(item);
+        bytes += size;
+        covered = message.id;
+      }
+      return true;
+    };
+    let next = null;
+    if (before === undefined) {
+      // One extra message distinguishes a full page from the whole channel.
+      const page = await read('/messages', { channel, limit: String(HISTORY_LIMIT + 1) });
+      const messages = page.messages.filter(message => message.channel === channel);
+      const whole = take(messages);
+      if (!whole || messages.length > HISTORY_LIMIT) partial = true;
+      covered ??= messages.at(-1)?.id ?? null;
+      next = partial ? covered : null;
+    } else {
+      let floor = BigInt(before);
+      let stopped = false;
+      for (let window = 0; window < HISTORY_WINDOWS && floor > 0n; window++) {
+        const from = floor > BigInt(HISTORY_WINDOW) ? floor - BigInt(HISTORY_WINDOW) : 0n;
+        const page = await read('/messages', { channel, after: from.toString(), limit: String(HISTORY_WINDOW) });
+        const messages = page.messages.filter(message => message.channel === channel && BigInt(message.id) < floor);
+        const whole = take(messages);
+        floor = from;
+        if (!whole) { stopped = true; break; }
+      }
+      if (stopped) {
+        partial = true;
+        next = covered;
+      } else if (floor > 0n) {
+        partial = true;
+        next = floor.toString();
+      }
+    }
+    // Titles are thread-level: a root's first line, shared by its replies. Roots inside the
+    // page are free; a bounded batch of lookups fills the rest and is cached for later pages.
+    const roots = new Map();
+    for (const item of documents) {
+      if (item.id === item.thread) roots.set(item.id, titleOf(item.text));
+    }
+    const missing = [...new Set(documents
+      .filter(item => item.thread !== item.id && !roots.has(item.thread))
+      .map(item => item.thread))];
+    const lookups = missing.filter(id => !titles.has(id)).slice(0, HISTORY_TITLES);
+    const found = await Promise.all(lookups.map(async id => {
+      try {
+        const root = await readMessageAt(read, channel, id);
+        return [id, root && !root.deleted ? titleOf(root.text) : ''];
+      } catch { return [id, '']; }
+    }));
+    for (const [id, title] of found) rememberTitle(id, title);
+    return {
+      documents: documents.map(item => ({
+        id: item.id,
+        thread: item.thread,
+        title: item.id === item.thread ? roots.get(item.id) ?? '' : roots.get(item.thread) ?? titles.get(item.thread) ?? '',
+        text: item.text,
+      })),
+      before: next,
+      partial,
+    };
+  }
+
   return Object.assign(async (channel = channels[0]) => {
     if (!channels.includes(channel)) throw new Error('Channel not configured');
     const read = await connect();
@@ -251,7 +372,7 @@ export function boardReader({ channel: configured, boardPort = 4100, configHome 
       ...(scanCapped ? { settledPartial: true } : {}),
       [goalGroups]: goals,
     };
-  }, { channels, readThread });
+  }, { channels, readThread, readHistory });
 }
 
 export function viewerServer(readSnapshot, { refreshMs = REFRESH_MS, serve } = {}) {
@@ -318,20 +439,31 @@ export function viewerServer(readSnapshot, { refreshMs = REFRESH_MS, serve } = {
     const missing = () => send(404, 'text/html', missingPage);
     // Match literal origin-form paths rather than normalizing dot segments, slashes or hosts.
     const [path, query] = req.url.split(/\?(.*)/s, 2);
-    const picks = path === '/live' || path === '/api/live';
+    const picks = path === '/live' || path === '/api/live' || path === '/api/history';
     if (query !== undefined && (!picks || !query || /[#?]/.test(query) || query.split('&').some(part => !part.includes('=')))) return missing();
     const seen = new Set();
-    let channel, id;
+    let channel, id, before;
     for (const [key, value] of new URLSearchParams(query)) {
       if (seen.has(key)) return missing();
       seen.add(key);
       if (key === 'channel' && readSnapshot.channels?.includes(value)) channel = value;
-      else if (key === 'thread' && threadId.test(value)) id = value;
+      else if (key === 'thread' && path !== '/api/history' && threadId.test(value)) id = value;
+      else if (key === 'before' && path === '/api/history' && threadId.test(value) && BigInt(value) > 0n) before = value;
       else if (!(key === 'view' && path === '/live' && views.has(value))) return missing();
     }
     if (path === '/live') return send(200, pageType, livePage);
     const asset = assets.get(path);
     if (asset) return send(200, ...asset);
+    if (path === '/api/history') {
+      channel ??= readSnapshot.channels?.[0];
+      if (typeof readSnapshot.readHistory !== 'function') return send(503, 'application/json', JSON.stringify({ error: failure }));
+      try {
+        return send(200, 'application/json', JSON.stringify(await readSnapshot.readHistory(channel, before)));
+      } catch (error) {
+        if (error === notFound) return missing();
+        return send(503, 'application/json', JSON.stringify({ error: failure }));
+      }
+    }
     if (path !== '/api/live') return missing();
     channel ??= readSnapshot.channels?.[0];
     try {

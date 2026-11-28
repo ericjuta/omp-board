@@ -7,23 +7,51 @@ import { baseOf, canonicalThread, currentRoute, digits, href, refId, Route, rout
 import type { Entry, Snapshot } from "./snapshot.ts"
 import { cardId, changesSince, compareLease, disclosureKey, duration, leaseSeconds, leaseWindowElapsed, leaseWindowSeconds, nextLease, nextStep, visitOf, visitStorageKey, waitingDetail } from "./presentation.ts"
 import type { CardScope } from "./presentation.ts"
-import { captureReadingAnchor, NavigateTo, ReadingAnchor, RecordVisit, RestoreReadingAnchor, RevealDisclosure } from "./viewport.ts"
+import { captureReadingAnchor, FocusElement, NavigateTo, ReadingAnchor, RecordVisit, RestoreReadingAnchor, RevealDisclosure } from "./viewport.ts"
+import { fetchHistory, SearchDocument } from "./history.ts"
+import { rank } from "./search.ts"
 
 const filters = ["All", "Messages", "Tasks"] as const
 const Filter = Schema.Literals(filters)
+/** A search exists only in this component's memory: not in the URL, not in storage, not on the wire. */
+const SearchState = Schema.Struct({
+  query: Schema.String,
+  /** The channel the scan was started in; a channel switch ends it. */
+  channel: Schema.String,
+  phase: Schema.Literals(["idle", "loading", "ready", "older", "failed"]),
+  documents: Schema.Array(SearchDocument),
+  before: Schema.NullOr(Schema.String),
+  partial: Schema.Boolean,
+  pages: Schema.Number,
+  problem: Schema.optional(Schema.String)
+})
+type SearchState = typeof SearchState.Type
+const idleSearch = (): SearchState => ({ query: "", channel: "", phase: "idle", documents: [], before: null, partial: false, pages: 0 })
 const modelSchema = Schema.Struct({
   route: Route, feed: FeedState, now: Schema.Number, expanded: Schema.Array(Schema.String), channels: Schema.Array(Schema.String), filter: Filter,
   /** The previous visit's per-channel digest, as stored; never rewritten during this visit. */
   visits: Schema.String,
-  jump: Schema.String,
-  jumpProblem: Schema.optional(Schema.String)
+  query: Schema.String,
+  search: SearchState,
+  searchHint: Schema.optional(Schema.String)
 })
 
 const Msg = UiSchema.TaggedEnum({
   Navigated: { route: Route }, Received: { feed: FeedState, anchor: Schema.optional(ReadingAnchor) }, Tick: { now: Schema.Number }, Toggle: { key: Schema.String, button: Schema.String }, Filtered: { value: Filter },
-  JumpTyped: { value: Schema.String }, JumpSubmitted: {}
+  QueryTyped: { value: Schema.String }, QuerySubmitted: {},
+  SearchLoaded: { query: Schema.String, documents: Schema.Array(SearchDocument), before: Schema.NullOr(Schema.String), partial: Schema.Boolean, append: Schema.Boolean },
+  SearchFailed: { query: Schema.String, problem: Schema.String },
+  SearchOlder: {}, SearchCleared: {}
 })
 type Message = typeof Msg.Type
+
+/** The only search work: fetch a bounded page. The query stays here and tags the response. */
+const SearchPage = Command.make("SearchPage", {
+  args: { channel: Schema.String, before: Schema.NullOr(Schema.String), query: Schema.String, append: Schema.Boolean }
+}, ({ channel, before, query, append }) => fetchHistory(channel, before).pipe(
+  Effect.map(page => Msg.SearchLoaded({ query, documents: page.documents, before: page.before, partial: page.partial, append })),
+  Effect.catch(() => Effect.succeed(Msg.SearchFailed({ query, problem: "The Board read failed. Try again." })))
+))
 
 const Tabs = Html.customElement({
   tag: "ui-tabs", properties: { value: Schema.String },
@@ -341,6 +369,57 @@ function discussion(h: Html.H<Message>, ctx: Context, feed: FeedState) {
   )
 }
 
+const maxShownResults = 50
+/** A result opens its thread, or its reply when the match is not the root. */
+const resultHref = (route: Route, document: SearchDocument) =>
+  href({ ...baseOf(route), thread: document.thread, reply: document.id !== document.thread ? document.id : "" })
+
+/**
+ * Ranked results from the bounded pages already read. Coverage names exactly
+ * what was scanned, and Search older appears only while the server says more
+ * remains. Nothing here records a visit or writes a query anywhere.
+ */
+function searchResults(h: Html.H<Message>, route: Route, search: SearchState) {
+  const hits = rank(search.documents, search.query)
+  const shown = hits.slice(0, maxShownResults)
+  const loading = search.phase === "loading"
+  const older = search.phase === "older"
+  const failed = search.phase === "failed"
+  const status = loading ? "Searching this channel…" : older ? "Searching older items…"
+    : failed ? search.problem ?? "Search failed." : `${hits.length} ${hits.length === 1 ? "result" : "results"} in ${search.documents.length} scanned messages`
+  const coverage = loading || failed ? null
+    : search.before !== null ? `Older history remains: the ${search.documents.length} newest messages were searched.`
+      : search.partial ? `All messages in reach were searched (${search.documents.length}); some older messages may remain.`
+        : `All available history searched: ${search.documents.length} messages.`
+  return h.section.class("search-results").attr("aria-label", "Search results").children(
+    h.header.class("section-heading").children(
+      h.h2.id("search-results-heading").attr("tabindex", "-1").children("Search results"),
+      h.p.class("search-status").attr("role", "status").attr("aria-live", "polite").children(status),
+      coverage ? h.p.class("caption").children(coverage) : null
+    ),
+    hits.length ? h.ol.class("results").children(shown.map(hit => {
+      const document = hit.document
+      const inThread = document.thread !== document.id ? ` in thread #${document.thread}` : ""
+      return h.li.key(document.id).class("result").children(
+        h.div.class("meta").children(
+          h.a.attr("data-route", "").attr("href", resultHref(route, document)).id(`search-result-${document.id}`)
+            .attr("aria-label", `Open #${document.id}${inThread}: ${document.title || "Untitled"}`).class("result-link").children(
+            h.span.class("mono").children(`#${document.id}`), " ", document.title || "Untitled"),
+          inThread ? h.span.children(inThread) : null
+        ),
+        h.p.class("board-text excerpt").children(hit.excerpt.map((segment, i) => segment.hit
+          ? h.mark.key(String(i)).children(segment.text) : segment.text))
+      )
+    })) : loading || failed ? null : h.p.class("empty").children(search.documents.length ? "No matches in the searched messages." : "No messages were available to search."),
+    hits.length > shown.length ? h.p.class("caption").children(`Showing the top ${shown.length} of ${hits.length} matches.`) : null,
+    h.div.class("search-actions").children(
+      search.before !== null && !failed ? h.button.id("search-older").class("search-older").attr("type", "button").prop("disabled", older)
+        .on("click", () => Msg.SearchOlder()).children(older ? "Searching older…" : "Search older") : null,
+      h.button.class("search-clear").attr("type", "button").on("click", () => Msg.SearchCleared()).children("Clear search")
+    )
+  )
+}
+
 // Read once per page load: the previous visit's record is what this visit compares against.
 const storedVisits = (() => {
   try { return localStorage.getItem(visitStorageKey) ?? "" } catch { return "" }
@@ -351,11 +430,16 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
     const route = currentRoute()
     return {
       route, feed: { target: targetOf(route) }, now: Date.now(), expanded: [], channels: document.getElementById("app")?.dataset.channels?.split(",").filter(Boolean) ?? [],
-      filter: "All" as const, visits: storedVisits, jump: ""
+      filter: "All" as const, visits: storedVisits, query: "", search: idleSearch()
     }
   },
   update: {
-    Navigated: ($, { route }) => $.evolve({ route }),
+    // A channel switch ends a search from another channel: its results no longer describe the screen.
+    Navigated: ($, { route }) => {
+      const next = route.channel || $.model.channels[0] || ""
+      const stale = $.model.search.phase !== "idle" && next !== "" && $.model.search.channel !== "" && next !== $.model.search.channel
+      return $.evolve({ route, ...(stale ? { search: idleSearch() } : {}) })
+    },
     Received: ($, { feed, anchor }) => {
       const snapshot = feed.snapshot
       const digest = snapshot ? [...new Map([
@@ -376,13 +460,53 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
       ? $.model.expanded.filter(id => id !== key) : [...$.model.expanded, key] })
       .run(RevealDisclosure.make({ button }).pipe(Command.asNoop)),
     Filtered: ($, { value }) => $.evolve({ filter: value }),
-    JumpTyped: ($, { value }) => $.evolve({ jump: value, jumpProblem: undefined }),
-    JumpSubmitted: ($) => {
-      const id = refId($.model.jump)
-      return id === undefined
-        ? $.evolve({ jumpProblem: "Enter a Board ID, like #248." })
-        : $.evolve({ jump: "" }).run(NavigateTo.make({ url: threadHref($.model.route, id) }).pipe(Command.asNoop))
-    }
+    QueryTyped: ($, { value }) => $.evolve({ query: value, searchHint: undefined }),
+    QuerySubmitted: ($) => {
+      const text = $.model.query.trim()
+      const id = refId(text)
+      // The ID jump is unchanged: an ID opens its thread, and ends any search.
+      if (id !== undefined) {
+        return $.evolve({ query: "", search: idleSearch(), searchHint: undefined })
+          .run(NavigateTo.make({ url: threadHref($.model.route, id) }).pipe(Command.asNoop))
+      }
+      if (!text) return $.evolve({ search: idleSearch(), searchHint: "Type words to search, or a Board ID like #248." })
+      const channel = $.model.feed.snapshot?.channel || $.model.route.channel || $.model.channels[0] || ""
+      const search: SearchState = { query: text, channel, phase: "loading", documents: [], before: null, partial: false, pages: 0 }
+      const step = $.evolve({ search, searchHint: undefined })
+      // Results replace the list, so a search started on a thread returns to that channel's list.
+      const list = $.model.route.thread
+        ? step.run(NavigateTo.make({ url: href(baseOf($.model.route)) }).pipe(Command.asNoop))
+        : step
+      return list.run(SearchPage.make({ channel, before: null, query: text, append: false }))
+    },
+    SearchLoaded: ($, { query, documents, before, partial, append }) => {
+      // A response for a superseded query must not overwrite the current one.
+      if (query !== $.model.search.query) return $
+      const merged = append
+        ? [...new Map([...$.model.search.documents, ...documents].map(document => [document.id, document])).values()]
+        : documents
+      const step = $.evolve({
+        search: { ...$.model.search, phase: "ready" as const, documents: merged, before, partial, pages: append ? $.model.search.pages + 1 : 1 }
+      })
+      // A new search moves focus to its heading. Appending keeps the user where they
+      // were: on Search older while more remains, otherwise on the heading that
+      // announces the final count.
+      return append
+        ? step.run(FocusElement.make({ id: before !== null ? "search-older" : "search-results-heading", scroll: false }).pipe(Command.asNoop))
+        : step.run(FocusElement.make({ id: "search-results-heading", scroll: true }).pipe(Command.asNoop))
+    },
+    SearchFailed: ($, { query, problem }) => query === $.model.search.query
+      ? $.evolve({ search: { ...$.model.search, phase: "failed" as const, problem } })
+        .run(FocusElement.make({ id: "search-results-heading", scroll: false }).pipe(Command.asNoop))
+      : $,
+    SearchOlder: ($) => {
+      const { search } = $.model
+      if (search.phase !== "ready" || search.before === null) return $
+      return $.evolve({ search: { ...search, phase: "older" as const, problem: undefined } })
+        .run(SearchPage.make({ channel: search.channel, before: search.before, query: search.query, append: true }))
+    },
+    SearchCleared: ($) => $.evolve({ query: "", search: idleSearch(), searchHint: undefined })
+      .run(FocusElement.make({ id: "search-input", scroll: false }).pipe(Command.asNoop))
   },
   subscriptions: () => [feed, clock],
   view: (h, model) => {
@@ -420,19 +544,20 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
       ? route.view === "overview" ? overview(h, ctx, snapshot) : route.view === "queue" ? queue(h, ctx, snapshot)
         : route.view === "settled" ? settledList(h, ctx, snapshot) : activity(h, ctx, snapshot, model.filter)
       : h.section.class("section-heading").children(h.h2.children(viewNames[route.view]), h.p.class("empty").children(shown.problem ? "Waiting for a successful Board read." : "Reading Board…"))
+    const searching = !route.thread && model.search.phase !== "idle"
     return h.div.class("shell").children(
       h.a.class("skip").attr("href", "#main").children("Skip to main content"),
       h.header.class("masthead").children(
         h.p.class("surface-id").children("omp-board / read-only"),
         h.h1.children(channel ? h.span.class("mono").children(channel) : "Board viewer"),
         h.div.class("head-tools").children(
-          h.form.class("jump").attr("role", "search").on("submit", Msg.JumpSubmitted()).children(
-            h.label.class("visually-hidden").attr("for", "jump-id").children("Board ID"),
-            h.input.id("jump-id").attr("type", "text").attr("name", "id").attr("inputmode", "numeric")
-              .attr("autocomplete", "off").attr("placeholder", "#ID").attr("aria-describedby", "jump-hint")
-              .value(model.jump).on("input", ({ value }) => Msg.JumpTyped({ value })),
-            h.button.class("jump-open").attr("type", "submit").children("Open"),
-            h.p.id("jump-hint").class("caption").attr("role", "status").children(model.jumpProblem ?? "")
+          h.form.class("search").attr("role", "search").on("submit", Msg.QuerySubmitted()).children(
+            h.label.class("visually-hidden").attr("for", "search-input").children("Search this channel, or open a Board ID"),
+            h.input.id("search-input").attr("type", "search").attr("name", "q")
+              .attr("autocomplete", "off").attr("placeholder", "#ID or words").attr("aria-describedby", "search-hint")
+              .value(model.query).on("input", ({ value }) => Msg.QueryTyped({ value })),
+            h.button.class("search-open").attr("type", "submit").children("Search"),
+            h.p.id("search-hint").class("caption").attr("role", "status").children(model.searchHint ?? "")
           ),
           summary.fresh.size || summary.moved.size ? h.p.class("delta")
             .children(`${summary.fresh.size} new`, summary.moved.size ? ` · ${summary.moved.size} changed` : "", " since your last visit") : null,
@@ -444,12 +569,14 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
               .attr("aria-current", name === channel ? "true" : "false").children(name))) : null
         )
       ),
-      Tabs(h).value(route.view).on("valuechange", () => undefined, { preventDefault: true }).children(
-        TabsList(h).attr("aria-label", "Board views").children(views.map(view => Tab(h).key(view).attr("value", view).children(
-          h.a.attr("data-route", "").attr("href", href({ ...baseOf(route), view })).children(viewNames[view])))),
-        h.main.id("main").attr("tabindex", "-1").children(views.map(view => TabsPanel(h).key(view).attr("value", view).attr("data-list-view", !route.thread && snapshot && view === route.view ? view : "")
-          .children(view === route.view ? content : null)))
-      )
+      // Search is a mode: its results take the main region until cleared, and a thread opened from them replaces it.
+      searching ? h.main.id("main").attr("tabindex", "-1").children(searchResults(h, route, model.search))
+        : Tabs(h).value(route.view).on("valuechange", () => undefined, { preventDefault: true }).children(
+          TabsList(h).attr("aria-label", "Board views").children(views.map(view => Tab(h).key(view).attr("value", view).children(
+            h.a.attr("data-route", "").attr("href", href({ ...baseOf(route), view })).children(viewNames[view])))),
+          h.main.id("main").attr("tabindex", "-1").children(views.map(view => TabsPanel(h).key(view).attr("value", view).attr("data-list-view", !route.thread && snapshot && view === route.view ? view : "")
+            .children(view === route.view ? content : null)))
+        )
     )
   }
 })

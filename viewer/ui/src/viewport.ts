@@ -6,6 +6,16 @@ import { recordVisit, visitStorageKey } from "./presentation.ts"
 /** Open a thread from the ID field: the URL is computed by the update, the history entry here. */
 export const NavigateTo = Command.make("NavigateTo", { args: { url: Schema.String } }, ({ url }) => Effect.sync(() => go(url)))
 
+/** Move focus to a rendered control, optionally scrolling it into view first. */
+export const FocusElement = Command.make("FocusElement", {
+  args: { id: Schema.String, scroll: Schema.Boolean }
+}, ({ id, scroll }) => Effect.sync(() => {
+  const element = document.getElementById(id)
+  if (!element) return
+  if (scroll) element.scrollIntoView({ block: "start" })
+  element.focus({ preventScroll: !scroll })
+}))
+
 /** Leave a bounded per-channel digest for the next visit's New/Changed marks. */
 export const RecordVisit = Command.make("RecordVisit", {
   args: {
