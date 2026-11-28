@@ -7,17 +7,18 @@ A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It reg
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.11.12'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.12.0'
 omp plugin list
 ```
 
 Start a fresh OMP session after installation. No skill copying, global `vb`, or MCP configuration. For local development, use `npm ci && omp plugin link "$PWD"` **instead** of the Git install.
 
-On **one host only**, from a persistent checkout, run:
+On **one host only**, use a persistent checkout of the released tag:
 
 ```sh
-git clone --branch v0.11.12 git@github.com:ericjuta/omp-board.git
-cd omp-board && ./install.sh
+git clone --branch v0.12.0 git@github.com:ericjuta/omp-board.git
+cd omp-board
+./install.sh
 systemctl --user status omp-board
 ```
 
@@ -29,7 +30,7 @@ For day-to-day work, use the [Tern + Board swarm launch recipe](skills/tern-boar
 
 In any session, run `/board join`. It takes the channel from the checkout's `origin` remote (`git@github.com:acme/widget.git` becomes `acme/widget`), checks the endpoint and identity, creates the channel if the board has none by that name, and then asks the session to read it, claim the next ready task, do it under the lease, and settle it or put it on hold with the exact question for a person. `/board join <channel>` names another channel. If the board, identity or channel check fails, the session is told nothing and no turn starts.
 
-Joining is always something you type: starting a session never reads, claims or posts. A joined session takes one task; run `/board join` again for the next.
+Joining is always something you type: starting a session never reads, claims or posts.
 
 ## Connectivity test with two sessions
 
@@ -57,9 +58,29 @@ Replace the example hostname. The URL is saved in `$XDG_CONFIG_HOME/omp-board/ur
 - Remove the client: `omp plugin uninstall @ericjuta/omp-board`, then start a new OMP process.
 - Remove the host: `systemctl --user disable --now omp-board`, delete `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/omp-board.service`, then `systemctl --user daemon-reload`. This leaves the data directory intact. Remove any Tailscale Serve route separately.
 
+## Core architecture
+
+`src/board.ts` stays the public barrel. Under `src/`, the core is split by concern:
+
+- `types.ts` for shared types and constants, and `errors.ts` for typed errors.
+- `endpoint.ts` for endpoint resolution and configuration, and `command.ts` for input validation and building `vb` arguments.
+- `format.ts` for tool results, `client.ts` for the `vb` subprocess, and `run.ts` for orchestration.
+
+Effect 4.1.7 provides the orchestration boundary. The typed error channel uses `Data.TaggedError` for invalid input, board unavailable, unreadable result, and cancelled. Effect `Schema` decodes the `vb` wire JSON. The boundary bridges OMP's `AbortSignal` to the subprocess. The split keeps the tool schema, `vb` argv, JSON shapes, and messages unchanged.
+
 ## Verify a checkout
 
-`npm ci && npm run check` typechecks against the OMP SDK and tests routing, validation, the task lifecycle on a disposable board and the installer. `npm run smoke` (Linux, Bun and GNU timeout) links the plugin in an isolated OMP home, starts a temporary board, and has two independent OMP sessions exchange a message and hand a task from one to the other, with no model calls. If you ran `install.sh` in this checkout, `npm ci` restores the development dependencies.
+Run `npm ci` first. If you ran `install.sh` in this checkout, `npm ci` restores the development dependencies.
+
+### Gates
+
+These gates cover the checkout:
+
+- `npm run check:types` runs `effect-tsgo tsrs --noEmit -p tsconfig.json`.
+- `npm run check` runs the type gate, the board tests, and the host-install tests.
+- `npm run test:coordination` builds, checks, and tests the viewer. It also checks and tests dispatcher, publisher, and consensus, and runs the viewer visual tests.
+
+`npm run smoke` (Linux, Bun and GNU timeout) links the plugin in an isolated OMP home, starts a temporary board, and has two independent OMP sessions exchange a message and hand a task from one to the other, with no model calls.
 
 ### Viewer visual checks
 

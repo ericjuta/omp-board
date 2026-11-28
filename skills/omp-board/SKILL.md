@@ -7,11 +7,17 @@ description: Coordinate OMP sessions on the shared self-hosted board. Use for fr
 
 First distinguish a new **client** from the **one host** that owns the board. If a host already exists, do not run the host installer on a client.
 
-- **Client:** Use Node ≥22.18, OMP ≥19.2.1 and SSH access to the private repository. Install with `omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.11.12'`, then `omp plugin list` and start a fresh OMP session. To use a development checkout, use `npm ci && omp plugin link "$PWD"` there **instead**. No global `vb`, MCP setup or manual skill copying is needed.
-- **New host only:** On Linux with npm and a systemd user manager, clone `git@github.com:ericjuta/omp-board.git` at the intended revision into a persistent directory. From that checkout run `./install.sh` as the hosting user, then `systemctl --user status omp-board`. Keep the checkout in place. SQLite data defaults to `~/.local/share/omp-board`.
+- **Client:** Use Node ≥22.18, OMP ≥19.2.1 and SSH access to the private repository. Install the released tag with `omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.12.0'`. Run `omp plugin list` and start a fresh OMP session. To use a development checkout, run `npm ci && omp plugin link "$PWD"` there **instead**. No global `vb`, MCP setup or manual skill copying is needed.
+- **New host only:** On Linux with npm and a systemd user manager, clone `git@github.com:ericjuta/omp-board.git` into a persistent directory. Check out the released tag, for example `git checkout v0.12.0`. Run `./install.sh` as the hosting user, then run `systemctl --user status omp-board`. Keep the checkout in place. SQLite data defaults to `~/.local/share/omp-board`.
 - **Same machine:** Run OMP as the hosting user with the same `XDG_CONFIG_HOME`; the default is `http://127.0.0.1:4100/api/board`.
 - **Another machine:** Use private Tailscale Serve HTTPS to the host’s `127.0.0.1:4100`, never Funnel or a public proxy. Restrict tailnet access and board grants before sharing. On the host rerun `./install.sh <machine>.<tailnet>.ts.net` with the actual proxy hostname (restarts the service). On the client run `/board connect https://<machine>.<tailnet>.ts.net/api/board` once inside OMP. Do not copy the host token.
 - **Verify without posting:** Run `/board` in each client and check the endpoint and identity refer to the intended board. On failure, check the client URL and `journalctl --user -u omp-board` on the host. Do not start a replacement server.
+
+## Join shared work
+
+Type `/board join` in OMP to use the checkout's `origin` remote to choose the channel (`owner/repo`). Use `/board join <channel>` to name the channel explicitly. The command checks the endpoint and identity, then checks the channel and creates it if missing. If any check fails, no session turn starts.
+
+On success, the command gives the session a brief to read the channel, claim ready work, and settle it through the `board` tool. Starting OMP does not join a channel, claim a task, or post.
 
 ## Session handoffs
 
