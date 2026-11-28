@@ -48,7 +48,7 @@ export function nextStep(entry: Entry): string | undefined {
 export interface Visit {
   at: string
   states: Record<string, string>
-  /** Ids in the order this viewer first read them. Object key order cannot carry this: integer-like keys sort numerically. */
+  /** Ids in read-recency order, least recent first. Object key order cannot carry this: integer-like keys sort numerically. */
   order: string[]
 }
 export const visitStorageKey = "omp-board:visits"
