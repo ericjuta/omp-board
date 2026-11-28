@@ -15,7 +15,7 @@ import { parseServeConfig } from './serve-socket.mjs';
 
 const host = '127.0.0.1';
 const exec = promisify(execFile);
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 async function noPrivateJson(response) {
   assert.match(response.headers.get('content-type'), /^application\/json/);
   const raw = await response.text();
@@ -49,7 +49,7 @@ test('only local, same-origin GET routes; concurrent tabs share success and fail
     return { messages: [], tasks: [] };
   }, { refreshMs: 100 });
   for (const [path, init, expected] of [
-    ['/live', {}, 200], ['/live/app.js', {}, 200], ['/live/style.css', {}, 200],
+    ['/live', {}, 200], ['/live/app.js', {}, 200], ['/live/style.css', {}, 200], ['/live/font.ttf', {}, 200],
     ['/', { redirect: 'manual' }, 302], ['/api/live', { method: 'POST' }, 405],
     ['/api/live?channel=other', {}, 404], ['/api/tasks', {}, 404], ['/api/runs', {}, 404],
     ['/api/live', { headers: { Origin: 'https://elsewhere.example' } }, 403],

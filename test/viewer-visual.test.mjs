@@ -261,6 +261,7 @@ async function checkView(page, viewerURL, view, ready, fixture, viewport) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   if (shots) await page.screenshot({ path: join(shots, `${view}-${viewport.width}x${viewport.height}.png`), fullPage: true });
   const issues = new Set();
+  if (!await page.evaluate(() => [...document.fonts].some(face => face.status === 'loaded'))) issues.add('font: the vendored DOS face did not load');
   const status = await visibleText(page.locator('.freshness #status'));
   const lastRead = await visibleText(page.locator('.freshness time[datetime]'));
   if (status !== 'Live' || !lastRead) issues.add(`freshness: expected visible Live and last-read time, got ${JSON.stringify({ status, lastRead })}`);
