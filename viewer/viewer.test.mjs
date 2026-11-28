@@ -15,7 +15,7 @@ import { parseServeConfig } from './serve-socket.mjs';
 
 const host = '127.0.0.1';
 const exec = promisify(execFile);
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 async function noPrivateJson(response) {
   assert.match(response.headers.get('content-type'), /^application\/json/);
   const raw = await response.text();

@@ -31,6 +31,7 @@ const settledStates = new Set(['completed', 'failed', 'canceled']);
 const assets = new Map(await Promise.all([
   ['/live', 'index.html', 'text/html'],
   ['/live/app.js', 'dist/main.js', 'text/javascript'],
+  ...['geist', 'nebula-sans'].map(name => [`/live/${name}.woff2`, `fonts/${name}.woff2`, 'font/woff2']),
   ['/live/style.css', 'style.css', 'text/css'],
 ].map(async ([route, file, type]) => [route, [type, await readFile(new URL(file, import.meta.url)).catch(error => {
   // The client is bundled from viewer/ui; a checkout that was never built has no dist/.
@@ -413,9 +414,9 @@ export function viewerServer(readSnapshot, { refreshMs = REFRESH_MS, serve } = {
   const server = createServer({ requestTimeout: 10_000, headersTimeout: 5_000 }, async (req, res) => {
     const send = (status, type, body, extra) => {
       res.writeHead(status, {
-        'Content-Type': `${type}; charset=utf-8`,
+        'Content-Type': type === 'font/woff2' ? type : `${type}; charset=utf-8`,
         'Cache-Control': 'no-store',
-        'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
         ...extra,
