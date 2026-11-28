@@ -114,34 +114,27 @@ export function changesSince(entries: ReadonlyArray<{ id: string; state: string 
 export function recordVisit(raw: string | null | undefined, channel: string, entries: ReadonlyArray<{ id: string; state: string }>, at: string): string {
   const previous = readVisits(raw)
   const before = Object.hasOwn(previous, channel) ? previous[channel]! : undefined
-  const seen: Record<string, string> = Object.create(null)
+  const read = new Map<string, string>()
+  for (const entry of entries) read.set(entry.id, entry.state)
   const order: string[] = []
-  const known = new Set<string>()
+  const states: Record<string, string> = Object.create(null)
+  // Ids this read did not show keep their place; every id it did show moves to the end,
+  // so the bound always drops what this viewer has gone longest without reading.
   if (before) {
     for (const id of before.order) {
-      if (known.has(id)) continue
-      known.add(id)
+      if (read.has(id)) continue
       order.push(id)
-      seen[id] = before.states[id]!
+      states[id] = before.states[id]!
     }
   }
-  for (const entry of entries) {
-    seen[entry.id] = entry.state
-    if (!known.has(entry.id)) {
-      known.add(entry.id)
-      order.push(entry.id)
-    }
+  for (const [id, state] of read) {
+    order.push(id)
+    states[id] = state
   }
-  // Keep the most recently read ids: the bound evicts what this viewer has not looked at for longest.
-  while (order.length > maxRemembered) {
-    const dropped = order.shift()!
-    delete seen[dropped]
-  }
-  const boundedStates: Record<string, string> = Object.create(null)
-  for (const id of order) boundedStates[id] = seen[id]!
+  while (order.length > maxRemembered) delete states[order.shift()!]
   const merged: Record<string, Visit> = Object.create(null)
   for (const [name, visit] of Object.entries(previous)) merged[name] = visit
-  merged[channel] = { at, states: boundedStates, order }
+  merged[channel] = { at, states, order }
   const keptChannels = Object.entries(merged).sort((a, b) => Date.parse(b[1].at) - Date.parse(a[1].at))
   if (keptChannels.length <= maxChannels) return JSON.stringify(merged)
   const bounded: Record<string, Visit> = Object.create(null)

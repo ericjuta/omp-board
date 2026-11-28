@@ -78,6 +78,23 @@ test("the bound evicts the least recently read id, not the lowest id", () => {
   assert.equal(Object.hasOwn(visit.states, "5000"), false)
 })
 
+test("rereading ids refreshes their recency, so an unchanged reload stays quiet", () => {
+  const all = Array.from({ length: maxRemembered }, (_, n) => ({ id: String(n + 1), state: "ready" }))
+  const filled = recordVisit("", "acme/widget", all, at(0))
+  // A reread of the oldest ids plus the 100 messages the record had forgotten, as a real view would.
+  const reread = [
+    ...Array.from({ length: 200 }, (_, n) => ({ id: String(n + 1), state: "ready" })),
+    ...Array.from({ length: 100 }, (_, n) => ({ id: String(2_000 + n), state: "" }))
+  ]
+  const visit = visitOf(recordVisit(filled, "acme/widget", reread, at(1_000)), "acme/widget")!
+  assert.equal(Object.keys(visit.states).length, maxRemembered)
+  assert.deepEqual([...changesSince(reread, visit).fresh], [])
+  assert.equal(visit.order.at(-1), "2099")
+  // The evicted ids are the ones this read did not show, not the ones it just rendered.
+  assert.equal(Object.hasOwn(visit.states, "201"), false)
+  assert.equal(Object.hasOwn(visit.states, "301"), true)
+})
+
 test("a record written before order existed still reads, with key order as the best available recency", () => {
   const legacy = JSON.stringify({ "acme/widget": { at: at(0), states: { "11": "ready", "12": "claimed" } } })
   assert.deepEqual(visitOf(legacy, "acme/widget")?.order, ["11", "12"])
