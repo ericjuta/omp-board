@@ -96,6 +96,7 @@ const orderSettled = (entries: ReadonlyArray<Entry>) => [...entries].sort((a, b)
 
 const absoluteTime = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" })
+const taskDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
 const dateLabel = (at: string) => Number.isFinite(Date.parse(at)) ? day.format(new Date(at)) : ""
 function ago(now: number, at: string) {
   const seconds = ageSeconds(now, at)
@@ -214,7 +215,9 @@ function cards(h: Html.H<Message>, ctx: Context, entries: ReadonlyArray<Entry>, 
       outcome(h, ctx, entry, scope),
       h.div.class("meta").children(primary(h, ctx, entry, scope), isSettled(entry) ? h.span.children(stateLabel(entry.state)) : null,
         scope !== "overview" && entry.replies ? h.span.children(`${entry.replies} ${entry.replies === 1 ? "reply" : "replies"}`) : null,
-        badge(h, ctx, entry), creator(h, entry)),
+        badge(h, ctx, entry), creator(h, entry),
+        Number.isFinite(Date.parse(entry.at)) ? h.time.class("caption mono").attr("datetime", entry.at).attr("title", entry.at)
+          .children(`Created ${taskDate.format(new Date(entry.at))} · ${ago(ctx.now, entry.at)}`) : null),
       hint(h, entry), needs(h, ctx, entry, scope), lease(h, entry, ctx.now, false), scope === "overview" ? null : labels(h, entry)
     ))) : h.p.class("empty").children(empty)
 }
