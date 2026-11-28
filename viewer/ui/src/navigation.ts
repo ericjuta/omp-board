@@ -93,7 +93,7 @@ function reveal(request: Reveal) {
     cancelAnimationFrame(frame)
     frame = requestAnimationFrame(() => {
       if (!pending) return
-      let el = pending.id ? document.getElementById(pending.id) : null
+      let el = pending.id ? document.getElementById(pending.id) : document.getElementById("main")
       if (pending.id && !el?.getClientRects().length) {
         if (!pending.list || !document.querySelector(`[data-list-view="${pending.list}"]`)) return
         el = document.getElementById("main")
@@ -101,7 +101,10 @@ function reveal(request: Reveal) {
       // A same-thread reply might already be mounted. Wait until the DOM
       // represents this history entry, not just until the ID can be found.
       if (pending.threadRoute && el?.closest("[data-thread-route]")?.getAttribute("data-thread-route") !== pending.threadRoute) return
-      el?.focus({ preventScroll: true })
+      // A history move with no focus target (back to a list) returns focus to the main
+      // region rather than dropping it on the body; a control the user already moved to wins.
+      const active = document.activeElement
+      if (pending.id || active === document.body || active === null) el?.focus({ preventScroll: true })
       if (pending.top !== undefined) window.scrollTo(0, pending.top)
       else el?.scrollIntoView({ block: "start" })
       pending = undefined

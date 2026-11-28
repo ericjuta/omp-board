@@ -15,8 +15,6 @@ const modelSchema = Schema.Struct({
   route: Route, feed: FeedState, now: Schema.Number, expanded: Schema.Array(Schema.String), channels: Schema.Array(Schema.String), filter: Filter,
   /** The previous visit's per-channel digest, as stored; never rewritten during this visit. */
   visits: Schema.String,
-  /** Channels this page load has already recorded, so polling does not rewrite the digest. */
-  visited: Schema.Array(Schema.String),
   jump: Schema.String,
   jumpProblem: Schema.optional(Schema.String)
 })
@@ -331,7 +329,7 @@ function discussion(h: Html.H<Message>, ctx: Context, feed: FeedState) {
           date && (root || date !== dateLabel(messages[i - 1]!.at)) ? h.p.class("date").children(date) : null,
           h.div.class("meta").children(
             h.strong.children(entry.author || "Unknown profile"), h.span.class("mono").children(`#${entry.id}`), time(h, entry.at),
-            h.span.class("caption").children(ago(ctx.now, entry.at)), marked ? h.span.class("selected").children("Selected reply") : null),
+            h.span.class("caption").children(ago(ctx.now, entry.at)), badge(h, ctx, entry), marked ? h.span.class("selected").children("Selected reply") : null),
           h.p.class("board-text").children(linked(h, forRefs(ctx, `thread-message-${entry.id}`), entry.text)))
       }))),
     goal.length || feed.snapshot?.settledPartial ? h.section.class("goal").children(h.header.class("section-heading").children(
@@ -353,24 +351,22 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
     const route = currentRoute()
     return {
       route, feed: { target: targetOf(route) }, now: Date.now(), expanded: [], channels: document.getElementById("app")?.dataset.channels?.split(",").filter(Boolean) ?? [],
-      filter: "All" as const, visits: storedVisits, visited: [], jump: ""
+      filter: "All" as const, visits: storedVisits, jump: ""
     }
   },
   update: {
     Navigated: ($, { route }) => $.evolve({ route }),
     Received: ($, { feed, anchor }) => {
       const snapshot = feed.snapshot
-      const channel = snapshot?.channel
       const digest = snapshot ? [...new Map([
         ...snapshot.tasks, ...snapshot.settled, ...snapshot.messages, ...snapshot.parents,
         ...(snapshot.thread ? [snapshot.thread.root, ...snapshot.thread.replies, ...snapshot.thread.goalTasks] : [])
       ].map(entry => [entry.id, entry])).values()].map(({ id, state }) => ({ id, state })) : []
-      const record = snapshot && channel && !$.model.visited.includes(channel)
-        ? RecordVisit.make({ channel, at: snapshot.checkedAt, digest }) : undefined
+      // Every read merges into the record: a thread, then the lists around it, each cover different ids.
+      const record = snapshot ? RecordVisit.make({ channel: snapshot.channel, at: snapshot.checkedAt, digest }) : undefined
       const step = $.evolve({
         feed, now: Date.now(),
-        ...(snapshot ? { channels: snapshot.channels } : {}),
-        ...(record && channel ? { visited: [...$.model.visited, channel] } : {})
+        ...(snapshot ? { channels: snapshot.channels } : {})
       })
       const restored = anchor ? step.run(RestoreReadingAnchor.make(anchor).pipe(Command.asNoop)) : step
       return record ? restored.run(record.pipe(Command.asNoop)) : restored

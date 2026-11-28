@@ -47,8 +47,8 @@ export function nextStep(entry: Entry): string | undefined {
 /** What the viewer remembers about one channel between visits: when, and every id's task state then. */
 export interface Visit { at: string; states: Record<string, string> }
 export const visitStorageKey = "omp-board:visits"
-/** Enough ids to cover the lists the viewer renders; keeps one channel's record well under a few KiB. */
-export const maxRemembered = 300
+/** Covers a 200-reply thread plus the lists around it; keeps one channel's record well under 20 KiB. */
+export const maxRemembered = 1000
 /** The configured channel list is capped too; a rotated configuration must not accumulate records. */
 export const maxChannels = 20
 /** A state the Board does not produce is dropped, so a damaged record cannot invent a change. */
@@ -97,18 +97,24 @@ export function changesSince(entries: ReadonlyArray<{ id: string; state: string 
   return { fresh, moved }
 }
 
-/** The record this visit leaves for the next one, newest channels first and bounded both ways. */
+/**
+ * The record this visit leaves for the next one: states seen this time are merged over the
+ * previous visit's, because a visit reads a thread, then lists, and neither alone covers the other.
+ */
 export function recordVisit(raw: string | null | undefined, channel: string, entries: ReadonlyArray<{ id: string; state: string }>, at: string): string {
   const states: Record<string, string> = Object.create(null)
-  let kept = 0
-  for (const entry of entries) {
-    if (kept >= maxRemembered) break
-    states[entry.id] = entry.state
-    kept += 1
-  }
+  for (const entry of entries) states[entry.id] = entry.state
+  const previous = readVisits(raw)
+  const before = Object.hasOwn(previous, channel) ? previous[channel]!.states : {}
+  const seen: Record<string, string> = Object.create(null)
+  for (const [id, state] of Object.entries(before)) seen[id] = state
+  for (const [id, state] of Object.entries(states)) seen[id] = state
+  const boundedStates: Record<string, string> = Object.create(null)
+  // Insertion order is the order ids were first seen, so the tail is the most recent.
+  for (const [id, state] of Object.entries(seen).slice(-maxRemembered)) boundedStates[id] = state
   const merged: Record<string, Visit> = Object.create(null)
-  for (const [name, visit] of Object.entries(readVisits(raw))) merged[name] = visit
-  merged[channel] = { at, states }
+  for (const [name, visit] of Object.entries(previous)) merged[name] = visit
+  merged[channel] = { at, states: boundedStates }
   const keptChannels = Object.entries(merged).sort((a, b) => Date.parse(b[1].at) - Date.parse(a[1].at))
   if (keptChannels.length <= maxChannels) return JSON.stringify(merged)
   const bounded: Record<string, Visit> = Object.create(null)

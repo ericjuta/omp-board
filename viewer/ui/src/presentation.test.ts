@@ -95,7 +95,7 @@ test("the delta marks what appeared and what moved, and never invents a baseline
   assert.equal(first.moved.size, 0)
 })
 
-test("a visit record keeps other channels, replaces its own, and stays bounded", () => {
+test("a visit record merges its channel, keeps other channels, and stays bounded", () => {
   const other = JSON.stringify({ "acme/quiet": { at: at(0), states: { "9": "ready" } } })
   const written = recordVisit(other, "acme/widget", [{ id: "11", state: "ready" }], at(1_000))
   assert.equal(visitOf(written, "acme/quiet")?.at, at(0))
@@ -104,8 +104,15 @@ test("a visit record keeps other channels, replaces its own, and stays bounded",
   const again = recordVisit(written, "acme/widget", [{ id: "11", state: "claimed" }, { id: "12", state: "" }], at(2_000))
   assert.equal(visitOf(again, "acme/widget")?.at, at(2_000))
   assert.deepEqual(Object.entries(visitOf(again, "acme/widget")?.states ?? {}), [["11", "claimed"], ["12", ""]])
+  // A later read merges over the earlier one instead of replacing it: a thread, then the lists.
+  const merged = recordVisit(JSON.stringify({ "acme/widget": { at: at(0), states: { "9": "ready" } } }), "acme/widget", [{ id: "11", state: "claimed" }], at(1_000))
+  assert.deepEqual(Object.entries(visitOf(merged, "acme/widget")?.states ?? {}), [["9", "ready"], ["11", "claimed"]])
   const many = Array.from({ length: maxRemembered + 50 }, (_, n) => ({ id: String(n + 1), state: "ready" }))
-  assert.equal(Object.keys(visitOf(recordVisit("", "acme/widget", many, at(0)), "acme/widget")?.states ?? {}).length, maxRemembered)
+  const bounded = visitOf(recordVisit("", "acme/widget", many, at(0)), "acme/widget")?.states ?? {}
+  assert.equal(Object.keys(bounded).length, maxRemembered)
+  // The bound drops the oldest ids, not the newest: a long thread's last reply stays remembered.
+  assert.equal(Object.hasOwn(bounded, "1"), false)
+  assert.equal(bounded[String(maxRemembered + 50)], "ready")
   // An imported record is trimmed on the next write too, not preserved forever.
   const imported = JSON.stringify({ "acme/quiet": { at: at(0), states: Object.fromEntries(Array.from({ length: maxRemembered + 100 }, (_, n) => [String(n + 1), "ready"])) } })
   const trimmed = recordVisit(imported, "acme/widget", [{ id: "11", state: "ready" }], at(3_000))
