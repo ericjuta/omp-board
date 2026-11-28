@@ -62,11 +62,14 @@ Replace the example hostname. The URL is saved in `$XDG_CONFIG_HOME/omp-board/ur
 
 `src/board.ts` stays the public barrel. Under `src/`, the core is split by concern:
 
-- `types.ts` for shared types and constants, and `errors.ts` for typed errors.
+- `types.ts` for the Effect `Schema` definitions of the request, plan tasks, verification and their literal unions; the TypeScript types are derived from those schemas.
+- `errors.ts` for schema-backed tagged errors (`Schema.TaggedError`), and `runtime.ts` for the one `ManagedRuntime` that supplies FileSystem, Path, ChildProcess and Digest.
 - `endpoint.ts` for endpoint resolution and configuration, and `command.ts` for input validation and building `vb` arguments.
 - `format.ts` for tool results, `client.ts` for the `vb` subprocess, and `run.ts` for orchestration.
 
-Effect 4.1.7 provides the orchestration boundary. The typed error channel uses `Data.TaggedError` for invalid input, board unavailable, unreadable result, and cancelled. Effect `Schema` decodes the `vb` wire JSON. The boundary bridges OMP's `AbortSignal` to the subprocess. The split keeps the tool schema, `vb` argv, JSON shapes, and messages unchanged.
+Effect 4.1.7 provides the orchestration boundary. Every request, plan task, verification and wire message is an Effect `Schema`; the TypeScript types are derived from the schemas rather than declared beside them. The typed error channel uses `Schema.TaggedError` for invalid input, endpoint failure, board unavailable, unreadable result and cancelled. Platform work (files, paths, child processes, digests) runs against one `ManagedRuntime`. The boundary bridges OMP's `AbortSignal` to the subprocess. The split keeps the tool schema, `vb` argv, JSON shapes, and messages unchanged.
+
+The root `tsconfig.json` enables the Effect language service with every `@effect/tsgo` diagnostic at `error` severity, and fails the type gate on suggestions and warnings too. Intentional unstable platform APIs are listed in `allowedUnstableApis`/`allowedExperimentalApis`. The `dispatcher`, `publisher` and `eval/consensus` harness projects inherit the compiler options but set `"plugins": []`: they are development harnesses, not part of the published plugin, and keep a plain `tsrs` typecheck.
 
 ## Verify a checkout
 
@@ -76,7 +79,7 @@ Run `npm ci` first. If you ran `install.sh` in this checkout, `npm ci` restores 
 
 These gates cover the checkout:
 
-- `npm run check:types` runs `effect-tsgo tsrs --noEmit -p tsconfig.json`.
+- `npm run check:types` runs `effect-tsgo tsrs --noEmit -p tsconfig.json`, with every Effect diagnostic at error severity.
 - `npm run check` runs the type gate, the board tests, and the host-install tests.
 - `npm run test:coordination` builds, checks, and tests the viewer. It also checks and tests dispatcher, publisher, and consensus, and runs the viewer visual tests.
 

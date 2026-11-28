@@ -6,7 +6,7 @@ import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { serveBoard } from './serve.ts';
-import { command, endpoint, joinBrief, localURL, repoChannel, runBoard, saveEndpoint, sessionProfile } from '../src/board.ts';
+import { command, endpoint, joinBrief, localURL, repoChannel, runBoard, saveEndpointIn, sessionProfile } from '../src/board.ts';
 import type { BoardInput } from '../src/board.ts';
 
 function sandbox(t: TestContext): string {
@@ -15,35 +15,36 @@ function sandbox(t: TestContext): string {
   return dir;
 }
 
-test('routing is isolated from the real home; plugin override, BOARD_URL, saved URL, then default', t => {
+test('routing is isolated from the real home; plugin override, BOARD_URL, saved URL, then default', async t => {
   const home = sandbox(t);
   const env = { HOME: home, XDG_CONFIG_HOME: join(home, 'xdg') };
   const saved = 'https://host.tail.ts.net/api/board';
-  assert.equal(endpoint(env), localURL);
-  assert.equal(saveEndpoint(`${saved}/`, env), saved);
-  assert.equal(endpoint(env), saved);
-  assert.equal(endpoint({ ...env, BOARD_URL: localURL }), localURL);
-  assert.equal(endpoint({ ...env, BOARD_URL: 'not a board', OMP_BOARD_URL: saved }), saved);
+  assert.equal(await endpoint(env), localURL);
+  assert.equal(await saveEndpointIn(env)(`${saved}/`), saved);
+  assert.equal(await endpoint(env), saved);
+  assert.equal(await endpoint({ ...env, BOARD_URL: localURL }), localURL);
+  assert.equal(await endpoint({ ...env, BOARD_URL: 'not a board', OMP_BOARD_URL: saved }), saved);
 
   const fallback = { HOME: home, XDG_CONFIG_HOME: 'not-an-absolute-path' };
-  assert.equal(endpoint(fallback), localURL);
+  assert.equal(await endpoint(fallback), localURL);
   const homeSaved = 'http://127.0.0.1:9999/api/board';
-  saveEndpoint(homeSaved, fallback);
-  assert.equal(endpoint({ HOME: home }), homeSaved);
-  assert.equal(endpoint(env), saved);
+  await saveEndpointIn(fallback)(homeSaved);
+  assert.equal(await endpoint({ HOME: home }), homeSaved);
+  assert.equal(await endpoint(env), saved);
 });
 
-test('never fall back to a cloud board, send to a bare host or echo a secret in a rejected URL', () => {
+test('never fall back to a cloud board, send to a bare host or echo a secret in a rejected URL', async () => {
   for (const url of ['', 'http://127.0.0.1:4100', 'https://api.vercel.com/api/board', 'https://host.ts.net.evil.test/api/board', 'http://host.ts.net/api/board', 'https://host.ts.net/api/board?secret', 'http://u:secret@localhost/api/board']) {
-    assert.throws(() => endpoint({ BOARD_URL: url }), error => error instanceof Error && !error.message.includes('secret'));
+    await assert.rejects(() => endpoint({ BOARD_URL: url }), error => error instanceof Error && !error.message.includes('secret'));
   }
 });
 
-test('profile is stable per session, does not reveal the session id, and differs across sessions', () => {
-  assert.match(sessionProfile('A'), /^omp-[0-9a-f]{16}$/);
-  assert.equal(sessionProfile('A'), sessionProfile('A'));
-  assert.notEqual(sessionProfile('A'), sessionProfile('B'));
-  assert.throws(() => sessionProfile(''));
+test('profile is stable per session, does not reveal the session id, and differs across sessions', async () => {
+  const a = await sessionProfile('A');
+  assert.match(a, /^omp-[0-9a-f]{16}$/);
+  assert.equal(a, await sessionProfile('A'));
+  assert.notEqual(a, await sessionProfile('B'));
+  await assert.rejects(() => sessionProfile(''));
 });
 
 test('reads are bounded, posts are stdin-only and explicitly disable upstream sync', () => {
@@ -187,14 +188,14 @@ test('two sessions race for one real vb lease; only the current holder can renew
   // Saving and launching vb must agree on HOME/.config even when the caller
   // supplies an invalid relative XDG path. vb's native claim files live here too.
   const clientEnv = { ...env, XDG_CONFIG_HOME: 'relative-config', BOARD_TOKEN: 'bad-env-token', BOARD_PROFILE: 'wrong-profile' };
-  saveEndpoint(url, clientEnv);
+  await saveEndpointIn(clientEnv)(url);
   const a = 'test-session-a';
   const b = 'test-session-b';
   const call = (id: string, input: BoardInput) => runBoard(input, id, undefined, clientEnv);
   for (const id of [a, b]) {
     const status = await call(id, { action: 'status' });
     assert(status.startsWith(`${url} (saved)\n`));
-    assert(status.includes(sessionProfile(id)));
+    assert(status.includes(await sessionProfile(id)));
     assert(status.includes('vb serve'));
   }
 
@@ -220,7 +221,7 @@ test('two sessions race for one real vb lease; only the current holder can renew
   assert.equal(lost.outcome, 'nothing_ready');
   assert.equal(first.task.id, taskId);
   assert.equal(first.task.state, 'claimed');
-  assert.equal(first.task.holder, sessionProfile(winner));
+  assert.equal(first.task.holder, await sessionProfile(winner));
   assert.deepEqual(Object.keys(first.claim), ['until']);
   await assert.rejects(call(loser, { action: 'task_claim', taskId }), /task_claimed/);
 
@@ -236,7 +237,7 @@ test('two sessions race for one real vb lease; only the current holder can renew
   assert.equal(released.task.state, 'ready');
 
   const next = JSON.parse(await call(loser, { action: 'task_claim', taskId: `#${taskId}` }));
-  assert.equal(next.task.holder, sessionProfile(loser));
+  assert.equal(next.task.holder, await sessionProfile(loser));
   await assert.rejects(call(winner, { action: 'task_complete', taskId, verification: { tier: 'agent', how: 'read' } }), /claim_not_held/);
   const completed = JSON.parse(await call(loser, { action: 'task_complete', taskId, result: '--help', verification: { tier: 'process', how: 'vb tasks complete exited 0' } }));
   assert.equal(completed.task.state, 'completed');
