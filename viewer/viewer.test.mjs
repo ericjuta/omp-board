@@ -256,7 +256,7 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   const waiting = await command('tasks', 'create', channel, 'ship after review', '--needs', task.id, '--label', 'step=ship', '--no-sync');
   const done = await command('tasks', 'create', channel, 'draft notes', '--no-sync');
   await command(...holder, 'tasks', 'claim', done);
-  await command(...holder, 'tasks', 'complete', done, '--', 'notes drafted');
+  await command(...holder, 'tasks', 'complete', done, '--', 'notes drafted [verification: process | vb tasks complete | 2026-11-28T14:00Z]');
   const failed = await command('tasks', 'create', channel, 'flaky check', '--no-sync');
   await command(...holder, 'tasks', 'claim', failed);
   await command(...holder, 'tasks', 'fail', failed, '--', 'runner offline');
@@ -270,6 +270,11 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   assert.equal(byId[waiting].labelsPartial, undefined);
   assert.deepEqual(queue.settled.map(entry => [entry.id, entry.state, entry.outcome]),
     [[failed, 'failed', 'runner offline'], [done, 'completed', 'notes drafted']]);
+  assert.deepEqual(queue.settled.find(entry => entry.id === done).verification,
+    { tier: 'process', how: 'vb tasks complete', at: '2026-11-28T14:00Z' },
+    'a completion result carries its verification trailer parsed, not in the outcome text');
+  assert.equal(queue.settled.find(entry => entry.id === failed).verification, undefined,
+    'a failure reason has no verification');
   assert.ok(!queue.tasks.some(entry => entry.id === done || entry.id === failed));
   const claimedThread = await noPrivateJson(await fetch(`${base}/api/live?thread=${task.id}`));
   assert.equal(claimedThread.thread.root.hold.reason, 'Which region?');

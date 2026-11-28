@@ -112,8 +112,6 @@ test('task actions map only to native vb primitives, not task run or a synthetic
     [{ action: 'task_claim', channel: 'omp/test', leaseSeconds: 30 }, ['claim', '--ready', 'omp/test', '--lease', '30s']],
     [{ action: 'task_renew', taskId: '42', leaseSeconds: 3600 }, ['renew', '42', '--lease', '3600s']],
     [{ action: 'task_release', taskId: '42' }, ['release', '42']],
-    [{ action: 'task_complete', taskId: '42' }, ['complete', '42']],
-    [{ action: 'task_complete', taskId: '42', result: '--help' }, ['complete', '42', '--', '--help']],
     [{ action: 'task_fail', taskId: '42', reason: '--url https://example.test' }, ['fail', '42', '--', '--url https://example.test']],
     [{ action: 'task_create', channel: 'omp/test', text: 'x', needs: ['#7', '9'], labels: ['step=review', 'src=gh:1/2'], idempotencyKey: 'gh:1:2' },
       ['create', 'omp/test', '-', '--no-sync', '--needs', '7', '--needs', '9', '--label', 'step=review', '--label', 'src=gh:1/2', '--idempotency-key', 'gh:1:2']],
@@ -127,6 +125,15 @@ test('task actions map only to native vb primitives, not task run or a synthetic
   for (const [input, args] of cases) assert.deepEqual(command(input), ['--json', 'tasks', ...args]);
 });
 
+test('task_complete states how the result was verified, as a fixed-shape trailer', () => {
+  const withResult = command({ action: 'task_complete', taskId: '42', result: '--help', verification: { tier: 'process', how: 'npm run check → exit 0' } });
+  assert.deepEqual(withResult.slice(0, 5), ['--json', 'tasks', 'complete', '42', '--']);
+  assert.match(withResult[5], /^--help \[verification: process \| npm run check → exit 0 \| \d{4}-\d\d-\d\dT\d\d:\d\dZ\]$/);
+  const bare = command({ action: 'task_complete', taskId: '#42', verification: { tier: 'human', how: 'eric confirmed the viewer at :11443' } });
+  assert.deepEqual(bare.slice(0, 5), ['--json', 'tasks', 'complete', '42', '--']);
+  assert.match(bare[5], /^\[verification: human \| eric confirmed the viewer at :11443 \| \d{4}-\d\d-\d\dT\d\d:\d\dZ\]$/);
+});
+
 test('invalid task combinations and injection-shaped inputs fail validation', () => {
   for (const input of [
     { action: 'task_list', channel: 'run' }, { action: 'task_list', channel: 'release' },
@@ -137,7 +144,17 @@ test('invalid task combinations and injection-shaped inputs fail validation', ()
     { action: 'task_create', channel: '../test', text: 'valid' }, { action: 'task_create', channel: 'omp/test' },
     { action: 'task_create', channel: 'omp/test', text: 'nul\0' }, { action: 'task_create', channel: 'omp/test', text: 'a'.repeat(8001) },
     { action: 'task_release', taskId: '42', state: 'ready' }, { action: 'task_renew' },
-    { action: 'task_complete', taskId: '42', result: '\n' }, { action: 'task_complete', taskId: '42', result: '\ud800' },
+    { action: 'task_complete', taskId: '42' }, { action: 'task_complete', taskId: '42', result: 'x' },
+    { action: 'task_complete', taskId: '42', result: '\n', verification: { tier: 'agent', how: 'read' } },
+    { action: 'task_complete', taskId: '42', result: '\ud800', verification: { tier: 'agent', how: 'read' } },
+    { action: 'task_complete', taskId: '42', verification: { tier: '--help', how: 'read' } },
+    { action: 'task_complete', taskId: '42', verification: { tier: 'agent' } },
+    { action: 'task_complete', taskId: '42', verification: { tier: 'agent', how: ' ' } },
+    { action: 'task_complete', taskId: '42', verification: { tier: 'agent', how: 'a'.repeat(201) } },
+    { action: 'task_complete', taskId: '42', verification: { tier: 'agent', how: 'closed ] bracket' } },
+    { action: 'task_complete', taskId: '42', verification: { tier: 'agent', how: 'piped | text' } },
+    { action: 'task_complete', taskId: '42', verification: { tier: 'agent', how: 'two\nlines' } },
+    { action: 'task_complete', taskId: '42', verification: { tier: 'agent', how: 'read', token: 'secret' } },
     { action: 'task_fail', taskId: '42' }, { action: 'task_fail', taskId: '42', reason: 'a'.repeat(1001) },
     { action: 'task_create', channel: 'omp/test', text: 'x', needs: [] }, { action: 'task_create', channel: 'omp/test', text: 'x', needs: ['--claim'] },
     { action: 'task_create', channel: 'omp/test', text: 'x', labels: ['--for=me'] }, { action: 'task_create', channel: 'omp/test', text: 'x', labels: ['board.task=completed'] },
@@ -209,7 +226,7 @@ test('two sessions race for one real vb lease; only the current holder can renew
 
   const forbidden: BoardInput[] = [
     { action: 'task_renew', taskId }, { action: 'task_release', taskId },
-    { action: 'task_complete', taskId }, { action: 'task_fail', taskId, reason: 'not my task' },
+    { action: 'task_complete', taskId, verification: { tier: 'agent', how: 'read' } }, { action: 'task_fail', taskId, reason: 'not my task' },
   ];
   for (const action of forbidden) await assert.rejects(call(loser, action), /claim_not_held/);
 
@@ -220,10 +237,16 @@ test('two sessions race for one real vb lease; only the current holder can renew
 
   const next = JSON.parse(await call(loser, { action: 'task_claim', taskId: `#${taskId}` }));
   assert.equal(next.task.holder, sessionProfile(loser));
-  await assert.rejects(call(winner, { action: 'task_complete', taskId }), /claim_not_held/);
-  const completed = JSON.parse(await call(loser, { action: 'task_complete', taskId, result: '--help' }));
+  await assert.rejects(call(winner, { action: 'task_complete', taskId, verification: { tier: 'agent', how: 'read' } }), /claim_not_held/);
+  const completed = JSON.parse(await call(loser, { action: 'task_complete', taskId, result: '--help', verification: { tier: 'process', how: 'vb tasks complete exited 0' } }));
   assert.equal(completed.task.state, 'completed');
-  assert.equal(completed.task.result, '--help');
+  assert.equal(completed.task.result, '--help', 'the tool reads back the result without the trailer');
+  assert.equal(completed.task.verification.tier, 'process');
+  assert.equal(completed.task.verification.how, 'vb tasks complete exited 0');
+  assert.match(completed.task.verification.at, /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/);
+  const settled = JSON.parse(await call(a, { action: 'task_list', channel, state: 'all' })).tasks.find((row: { id: string }) => row.id === taskId);
+  assert.deepEqual(settled.verification, completed.task.verification, 'a later list reads back the same parsed provenance');
+  assert.equal(settled.result, '--help');
   await assert.rejects(call(loser, { action: 'task_release', taskId }), /claim_not_held/);
 
   const another = JSON.parse(await call(a, { action: 'task_create', channel, text: 'Task that fails' }));
@@ -262,7 +285,7 @@ test('two sessions race for one real vb lease; only the current holder can renew
   assert.deepEqual(await states('ready'), [], 'a failed prerequisite keeps its dependent waiting');
   assert.equal(JSON.parse(await call(a, { action: 'task_reopen', taskId: pre })).task.state, 'ready');
   await call(b, { action: 'task_claim', taskId: pre });
-  await call(b, { action: 'task_complete', taskId: pre });
+  await call(b, { action: 'task_complete', taskId: pre, verification: { tier: 'agent', how: 'read the reopened task' } });
   assert.deepEqual(await states('ready'), [dep], 'completing the prerequisite readies its dependent');
   const canceled = JSON.parse(await call(a, { action: 'task_cancel', taskId: dep, reason: '--why' }));
   assert.equal(canceled.task.state, 'canceled');
@@ -285,7 +308,7 @@ test('two sessions race for one real vb lease; only the current holder can renew
   assert.equal(claim.task.id, large.task.id);
   assert.equal(claim.task.state, 'claimed');
   assert(Date.parse(claim.claim.until) > Date.now());
-  await call(b, { action: 'task_complete', taskId: large.task.id });
+  await call(b, { action: 'task_complete', taskId: large.task.id, verification: { tier: 'agent', how: 'read the task' } });
 
   // A plan makes its whole graph at once: keys become IDs, and a dependent waits on its sibling.
   const planned = JSON.parse(await call(a, { action: 'task_plan', channel, idempotencyKey: 'race:plan', plan: [

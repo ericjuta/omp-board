@@ -58,6 +58,8 @@ async function boundedJson(response) {
 }
 
 const clip = (value, limit) => typeof value === 'string' ? value.slice(0, limit) : '';
+// The plugin appends this trailer to a completion result: tier, method, time.
+const verificationNote = /\[verification: (agent|process|human) \| ([^|\]]{1,200}) \| (\d{4}-\d\d-\d\dT\d\d:\d\dZ)\]$/;
 function project(message, { replies, states, preview = false } = {}) {
   if (typeof message.id !== 'string' || typeof message.text !== 'string') throw new Error('Invalid Board message');
   const { task } = message;
@@ -77,7 +79,11 @@ function project(message, { replies, states, preview = false } = {}) {
   const needs = (Array.isArray(task?.needs) ? task.needs : []).filter(id => typeof id === 'string').slice(0, 20)
     .map(id => ({ id: clip(id, 128), state: states?.get(id) ?? '' }));
   const hold = state === 'blocked' ? task.blocked : undefined;
-  const outcome = settledStates.has(state) ? clip(task.result ?? task.reason, 1000) : '';
+  const settledNote = settledStates.has(state) ? task?.result ?? task?.reason : '';
+  const proof = typeof settledNote === 'string' ? verificationNote.exec(settledNote.trimEnd()) : null;
+  const outcome = proof
+    ? clip(settledNote.trimEnd().replace(verificationNote, '').trimEnd(), 1000)
+    : clip(settledNote, 1000);
   // The claim holder and task owner are never projected.
   return {
     id: clip(message.id, 128),

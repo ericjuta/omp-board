@@ -94,10 +94,11 @@ async function seed(boardURL, cwd, env) {
     canceled: 'Replaced by the staged rollout plan.',
   };
   const claim = id => vb(['tasks', 'claim', id, '--lease', '600s']);
+  const proof = ' [verification: process | vb tasks complete | 2026-11-28T14:00Z]';
   for (const action of ['complete', 'fail', 'cancel']) {
     const key = { complete: 'completed', fail: 'failed', cancel: 'canceled' }[action];
     if (action !== 'cancel') await claim(ids[key]);
-    await vb(['tasks', action, ids[key], '--', outcomes[key]]);
+    await vb(['tasks', action, ids[key], '--', outcomes[key] + (key === 'completed' ? proof : '')]);
   }
   for (const { id, kind, text } of gates) await vb(['tasks', 'block', id, '--kind', kind, '--', text]);
   // Twenty is the server's upstream reply page size. Exercise more than one page.
@@ -247,6 +248,12 @@ async function checkThread(page, fixture, issues) {
     }
     if (fixture.outcomes[key] && await visibleText(card.locator('.outcome')) !== fixture.outcomes[key]) {
       issues.add(`task graph: missing ${key} outcome ${JSON.stringify(fixture.outcomes[key])}`);
+    }
+    if (key === 'completed' && !(await visibleText(card.locator('.verified'))).startsWith('[process: vb tasks complete]')) {
+      issues.add('task graph: a verified completion is missing its [process: …] chip');
+    }
+    if (key !== 'completed' && await card.locator('.verified').count()) {
+      issues.add(`task graph: ${key} shows a verification chip it has no provenance for`);
     }
   }
 }

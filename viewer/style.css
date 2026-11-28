@@ -142,6 +142,10 @@ ui-tabs-panel[hidden] { display: none; }
 .clamp:focus-within { display: block; overflow: visible; }
 .meta, .needs, .label-list { color: var(--muted); font-size: var(--small); }
 .outcome { padding-inline-start: 1ch; border-inline-start: 2px solid var(--frame); color: var(--muted); }
+/* How a completion was verified: process is a command, agent its own reading, human a person. */
+.verified { margin: 0; font-size: var(--small); color: var(--muted); }
+.verified.process { color: var(--link); }
+.verified.human { color: var(--text); }
 .lease { display: grid; gap: .16rem; font-size: var(--small); }
 .lease-scale { display: grid; grid-template-columns: minmax(3rem, 1fr) auto; align-items: center; gap: .15rem 1ch; }
 @media (min-width: 100rem) {

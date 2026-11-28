@@ -124,7 +124,7 @@ export async function participant(call: Call, channel: string, goal: string, len
   const settle = async (task: string, target: string, text: string, done: string) => {
     const reply = /^#(\d+) posted/.exec(await call({ action: 'post', channel: target, text }))?.[1];
     if (!reply) throw new Error(`${lens}: the post receipt names no ID`);
-    await call({ action: 'task_complete', taskId: task, result: `#${reply}: ${done}` });
+    await call({ action: 'task_complete', taskId: task, result: `#${reply}: ${done}`, verification: { tier: 'agent', how: `posted #${reply} in the goal thread` } });
   };
   const draft = (task: string) => settle(task, goal, `[${lens}] CONSENSUS DRAFT\n1. The removal of --legacy-sync stops 3 of 40 installs at start (S1, S3).\n2. The first line carries the upgrade guide link (S4).\n3. Offline mode is the most requested feature (S2).\nOpen disagreements: whether offline mode shares the first paragraph.\nRecommendation: open with the breaking change, then offline mode in the same paragraph.`, 'draft posted');
 

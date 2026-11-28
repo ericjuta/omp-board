@@ -115,7 +115,7 @@ try {
     const claimed = JSON.parse(await call({ action: 'task_claim', channel, label: 'step=review', waitSeconds: 2 }));
     assert.equal(claimed.task.id, taskId, 'reader should lease the writer\'s ready task');
     assert.equal(claimed.task.holder, identity, 'lease should belong to the reader');
-    const done = JSON.parse(await call({ action: 'task_complete', taskId, result: 'smoke verified' }));
+    const done = JSON.parse(await call({ action: 'task_complete', taskId, result: 'smoke verified', verification: { tier: 'process', how: 'the smoke host read the board back' } }));
     assert.equal(done.task.state, 'completed');
   }
   console.log(`smoke: ${role} discovered the board skill and executed the board tool`);

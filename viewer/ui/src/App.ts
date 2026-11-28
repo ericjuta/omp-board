@@ -161,6 +161,7 @@ function cards(h: Html.H<Message>, ctx: Context, entries: ReadonlyArray<Entry>, 
     h.li.key(entry.id).id(cardId(scope, entry.id)).attr("data-reading-card", "").class(`card${entry.hold ? " gate" : ""}`).children(
       question(h, ctx, entry, scope),
       preview(h, ctx, entry, scope, "task-title"),
+      verification(h, entry),
       outcome(h, ctx, entry, scope),
       h.div.class("meta").children(primary(h, ctx, entry, scope), isSettled(entry) ? h.span.children(stateLabel(entry.state)) : null,
         scope !== "overview" && entry.replies ? h.span.children(`${entry.replies} ${entry.replies === 1 ? "reply" : "replies"}`) : null,
@@ -268,7 +269,7 @@ function activity(h: Html.H<Message>, ctx: Context, snapshot: Snapshot, filter: 
             entry.replyTo ? h.p.class("parent-preview").children("Reply to ",
               idLink(h, ctx, parentId).id(`activity-parent-${entry.id}`).attr("aria-label", `Open parent #${parentId}`),
               parent ? ` (preview): ${summary}` : ": Preview unavailable") : null,
-            question(h, ctx, entry, "activity"), preview(h, ctx, entry, "activity"), outcome(h, ctx, entry, "activity"),
+            question(h, ctx, entry, "activity"), preview(h, ctx, entry, "activity"), verification(h, entry), outcome(h, ctx, entry, "activity"),
             needs(h, ctx, entry, "activity"), lease(h, entry, ctx.now, false)
           ))
       })) : h.p.class("empty").children("No matching activity."))
@@ -295,7 +296,7 @@ function discussion(h: Html.H<Message>, ctx: Context, feed: FeedState) {
       feed.problem ? h.p.class("caption").children(feed.problem === "not-found" ? "Thread not found on refresh. Showing the last successful read." : "Thread refresh failed. Showing the last successful read.") : null),
     thread.root.state ? h.section.class(`card task-state${thread.root.hold ? " gate" : ""}`).children(
       h.h3.children("Task state: ", stateLabel(thread.root.state)), question(h, ctx, thread.root, "thread"),
-      needs(h, ctx, thread.root, "thread"), lease(h, thread.root, ctx.now), outcome(h, ctx, thread.root, "thread"), creator(h, thread.root)) : null,
+      needs(h, ctx, thread.root, "thread"), lease(h, thread.root, ctx.now), verification(h, thread.root), outcome(h, ctx, thread.root, "thread"), creator(h, thread.root)) : null,
     h.div.class("evidence").children(
       thread.partial ? h.p.class("caption").children("Some replies are not shown. The discussion is limited to 200 replies or 512 KiB.") : null,
       h.ol.class("discussion").children(messages.map((entry, i) => {
