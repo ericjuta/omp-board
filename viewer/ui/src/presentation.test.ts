@@ -65,6 +65,25 @@ test("a stored visit is read only when it has the shape the viewer wrote", () =>
   assert.equal(visitOf(stored, "acme/quiet"), undefined)
 })
 
+test("the bound evicts the least recently read id, not the lowest id", () => {
+  const newer = Array.from({ length: maxRemembered }, (_, n) => ({ id: String(5_000 + n), state: "ready" }))
+  const filled = recordVisit("", "acme/widget", newer, at(0))
+  const older = Array.from({ length: 201 }, (_, n) => ({ id: String(1_101 + n), state: "" }))
+  const visit = visitOf(recordVisit(filled, "acme/widget", older, at(1_000)), "acme/widget")!
+  // Reading an older thread now makes its ids the most recent: they survive, the stale ones go.
+  assert.equal(Object.hasOwn(visit.states, "1301"), true)
+  assert.equal(visit.order.at(-1), "1301")
+  assert.equal(Object.keys(visit.states).length, maxRemembered)
+  assert.deepEqual([...changesSince(older, visit).fresh], [])
+  assert.equal(Object.hasOwn(visit.states, "5000"), false)
+})
+
+test("a record written before order existed still reads, with key order as the best available recency", () => {
+  const legacy = JSON.stringify({ "acme/widget": { at: at(0), states: { "11": "ready", "12": "claimed" } } })
+  assert.deepEqual(visitOf(legacy, "acme/widget")?.order, ["11", "12"])
+  assert.deepEqual(Object.entries(visitOf(legacy, "acme/widget")?.states ?? {}), [["11", "ready"], ["12", "claimed"]])
+})
+
 test("a channel named constructor or __proto__ is an ordinary key and never a prototype", () => {
   const stored = JSON.stringify({ constructor: { at: at(0), states: { "11": "ready" } }, ["__proto__"]: { at: at(0), states: { "12": "claimed" } } })
   assert.equal(visitOf(stored, "constructor")?.at, at(0))
@@ -79,7 +98,7 @@ test("a channel named constructor or __proto__ is an ordinary key and never a pr
 })
 
 test("the delta marks what appeared and what moved, and never invents a baseline", () => {
-  const visit = { at: at(0), states: { "11": "ready", "12": "", "13": "claimed" } }
+  const visit = { at: at(0), states: { "11": "ready", "12": "", "13": "claimed" }, order: ["11", "12", "13"] }
   const entries = [
     { id: "11", state: "claimed" }, // moved
     { id: "12", state: "" }, // a message that is still a message

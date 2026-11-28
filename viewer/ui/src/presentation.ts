@@ -45,7 +45,12 @@ export function nextStep(entry: Entry): string | undefined {
 }
 
 /** What the viewer remembers about one channel between visits: when, and every id's task state then. */
-export interface Visit { at: string; states: Record<string, string> }
+export interface Visit {
+  at: string
+  states: Record<string, string>
+  /** Ids in the order this viewer first read them. Object key order cannot carry this: integer-like keys sort numerically. */
+  order: string[]
+}
 export const visitStorageKey = "omp-board:visits"
 /** Covers a 200-reply thread plus the lists around it; keeps one channel's record well under 20 KiB. */
 export const maxRemembered = 1000
@@ -63,18 +68,23 @@ export function readVisits(raw: string | null | undefined): Record<string, Visit
   if (typeof parsed !== "object" || parsed === null) return visits
   for (const [channel, value] of Object.entries(parsed)) {
     if (typeof value !== "object" || value === null) continue
-    const { at, states } = value as { at?: unknown; states?: unknown }
+    const { at, states, order: written } = value as { at?: unknown; states?: unknown; order?: unknown }
     if (typeof at !== "string" || !Number.isFinite(Date.parse(at)) || typeof states !== "object" || states === null || Array.isArray(states)) continue
     const kept: Record<string, string> = Object.create(null)
-    let count = 0
     for (const [id, state] of Object.entries(states)) {
-      if (count >= maxRemembered) break
-      if (typeof state === "string" && boardStates.has(state)) {
-        kept[id] = state
-        count += 1
-      }
+      if (typeof state === "string" && boardStates.has(state)) kept[id] = state
     }
-    visits[channel] = { at, states: kept }
+    // Records written before `order` existed fall back to key order, which is all they have.
+    const read: string[] = []
+    const listed = new Set<string>()
+    if (Array.isArray(written)) for (const id of written) {
+      if (typeof id === "string" && !listed.has(id) && Object.hasOwn(kept, id)) { listed.add(id); read.push(id) }
+    }
+    for (const id of Object.keys(kept)) if (!listed.has(id)) { listed.add(id); read.push(id) }
+    const order = read.slice(-maxRemembered)
+    const bounded: Record<string, string> = Object.create(null)
+    for (const id of order) bounded[id] = kept[id]!
+    visits[channel] = { at, states: bounded, order }
   }
   return visits
 }
@@ -102,19 +112,36 @@ export function changesSince(entries: ReadonlyArray<{ id: string; state: string 
  * previous visit's, because a visit reads a thread, then lists, and neither alone covers the other.
  */
 export function recordVisit(raw: string | null | undefined, channel: string, entries: ReadonlyArray<{ id: string; state: string }>, at: string): string {
-  const states: Record<string, string> = Object.create(null)
-  for (const entry of entries) states[entry.id] = entry.state
   const previous = readVisits(raw)
-  const before = Object.hasOwn(previous, channel) ? previous[channel]!.states : {}
+  const before = Object.hasOwn(previous, channel) ? previous[channel]! : undefined
   const seen: Record<string, string> = Object.create(null)
-  for (const [id, state] of Object.entries(before)) seen[id] = state
-  for (const [id, state] of Object.entries(states)) seen[id] = state
+  const order: string[] = []
+  const known = new Set<string>()
+  if (before) {
+    for (const id of before.order) {
+      if (known.has(id)) continue
+      known.add(id)
+      order.push(id)
+      seen[id] = before.states[id]!
+    }
+  }
+  for (const entry of entries) {
+    seen[entry.id] = entry.state
+    if (!known.has(entry.id)) {
+      known.add(entry.id)
+      order.push(entry.id)
+    }
+  }
+  // Keep the most recently read ids: the bound evicts what this viewer has not looked at for longest.
+  while (order.length > maxRemembered) {
+    const dropped = order.shift()!
+    delete seen[dropped]
+  }
   const boundedStates: Record<string, string> = Object.create(null)
-  // Insertion order is the order ids were first seen, so the tail is the most recent.
-  for (const [id, state] of Object.entries(seen).slice(-maxRemembered)) boundedStates[id] = state
+  for (const id of order) boundedStates[id] = seen[id]!
   const merged: Record<string, Visit> = Object.create(null)
   for (const [name, visit] of Object.entries(previous)) merged[name] = visit
-  merged[channel] = { at, states: boundedStates }
+  merged[channel] = { at, states: boundedStates, order }
   const keptChannels = Object.entries(merged).sort((a, b) => Date.parse(b[1].at) - Date.parse(a[1].at))
   if (keptChannels.length <= maxChannels) return JSON.stringify(merged)
   const bounded: Record<string, Visit> = Object.create(null)
