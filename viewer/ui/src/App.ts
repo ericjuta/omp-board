@@ -3,18 +3,27 @@ import { Html } from "@effect/ui/html"
 import { Machine } from "@typeonce/effect-machine"
 import { Effect, Schema, Stream } from "effect"
 import { ageSeconds, FeedEvents, FeedState, freshness, sameTarget, ViewerMachine } from "./machine.ts"
-import { baseOf, canonicalThread, currentRoute, digits, href, Route, routeEvent, targetForRoute, targetOf, viewNames, views } from "./navigation.ts"
+import { baseOf, canonicalThread, currentRoute, digits, href, refId, Route, routeEvent, targetForRoute, targetOf, threadHref, viewNames, views } from "./navigation.ts"
 import type { Entry, Snapshot } from "./snapshot.ts"
-import { cardId, compareLease, disclosureKey, duration, leaseSeconds, leaseWindowElapsed, leaseWindowSeconds, nextLease, waitingDetail } from "./presentation.ts"
+import { cardId, changesSince, compareLease, disclosureKey, duration, leaseSeconds, leaseWindowElapsed, leaseWindowSeconds, nextLease, nextStep, visitOf, visitStorageKey, waitingDetail } from "./presentation.ts"
 import type { CardScope } from "./presentation.ts"
-import { captureReadingAnchor, ReadingAnchor, RestoreReadingAnchor, RevealDisclosure } from "./viewport.ts"
+import { captureReadingAnchor, NavigateTo, ReadingAnchor, RecordVisit, RestoreReadingAnchor, RevealDisclosure } from "./viewport.ts"
 
 const filters = ["All", "Messages", "Tasks"] as const
 const Filter = Schema.Literals(filters)
-const modelSchema = Schema.Struct({ route: Route, feed: FeedState, now: Schema.Number, expanded: Schema.Array(Schema.String), channels: Schema.Array(Schema.String), filter: Filter })
+const modelSchema = Schema.Struct({
+  route: Route, feed: FeedState, now: Schema.Number, expanded: Schema.Array(Schema.String), channels: Schema.Array(Schema.String), filter: Filter,
+  /** The previous visit's per-channel digest, as stored; never rewritten during this visit. */
+  visits: Schema.String,
+  /** Channels this page load has already recorded, so polling does not rewrite the digest. */
+  visited: Schema.Array(Schema.String),
+  jump: Schema.String,
+  jumpProblem: Schema.optional(Schema.String)
+})
 
 const Msg = UiSchema.TaggedEnum({
-  Navigated: { route: Route }, Received: { feed: FeedState, anchor: Schema.optional(ReadingAnchor) }, Tick: { now: Schema.Number }, Toggle: { key: Schema.String, button: Schema.String }, Filtered: { value: Filter }
+  Navigated: { route: Route }, Received: { feed: FeedState, anchor: Schema.optional(ReadingAnchor) }, Tick: { now: Schema.Number }, Toggle: { key: Schema.String, button: Schema.String }, Filtered: { value: Filter },
+  JumpTyped: { value: Schema.String }, JumpSubmitted: {}
 })
 type Message = typeof Msg.Type
 
@@ -77,6 +86,8 @@ interface Context {
   now: number
   channel: string
   expanded: ReadonlySet<string>
+  /** Ids that appeared or moved since the previous visit; empty without a record. */
+  delta: { fresh: ReadonlySet<string>; moved: ReadonlySet<string> }
   refScope?: string
 }
 const openHref = (ctx: Context, id: string) => {
@@ -134,6 +145,15 @@ const verification = (h: Html.H<Message>, entry: Entry) => entry.verification
       .children(`[${entry.verification.tier}: ${entry.verification.how}]`) : null
 const outcome = (h: Html.H<Message>, ctx: Context, entry: Entry, scope: string) => entry.outcome
   ? h.p.class("board-text outcome").children(linked(h, forRefs(ctx, `${scope}-outcome-${entry.id}`), entry.outcome)) : null
+/** New or changed since the previous visit; text, never colour alone. */
+const badge = (h: Html.H<Message>, ctx: Context, entry: Entry) => ctx.delta.fresh.has(entry.id)
+  ? h.span.class("chip new").children("New")
+  : ctx.delta.moved.has(entry.id) ? h.span.class("chip moved").children("Changed") : null
+/** The move this state calls for, and the session that makes it. */
+const hint = (h: Html.H<Message>, entry: Entry) => {
+  const step = nextStep(entry)
+  return step ? h.p.class("next-step").children(step) : null
+}
 const creator = (h: Html.H<Message>, entry: Entry) => h.p.class("caption").children(`Created by ${entry.author || "Unknown profile"}`)
 const labels = (h: Html.H<Message>, entry: Entry) => entry.labels?.length
   ? h.div.class("label-list").children(
@@ -168,8 +188,8 @@ function cards(h: Html.H<Message>, ctx: Context, entries: ReadonlyArray<Entry>, 
       outcome(h, ctx, entry, scope),
       h.div.class("meta").children(primary(h, ctx, entry, scope), isSettled(entry) ? h.span.children(stateLabel(entry.state)) : null,
         scope !== "overview" && entry.replies ? h.span.children(`${entry.replies} ${entry.replies === 1 ? "reply" : "replies"}`) : null,
-        creator(h, entry)),
-      needs(h, ctx, entry, scope), lease(h, entry, ctx.now, false), scope === "overview" ? null : labels(h, entry)
+        badge(h, ctx, entry), creator(h, entry)),
+      hint(h, entry), needs(h, ctx, entry, scope), lease(h, entry, ctx.now, false), scope === "overview" ? null : labels(h, entry)
     ))) : h.p.class("empty").children(empty)
 }
 const cappedOpen = (h: Html.H<Message>, snapshot: Snapshot) => snapshot.openCapped
@@ -268,7 +288,7 @@ function activity(h: Html.H<Message>, ctx: Context, snapshot: Snapshot, filter: 
           h.div.class("activity-body").children(
             h.div.class("meta").children(primary(h, ctx, entry, "activity"),
               h.span.children(entry.state ? `Created by ${entry.author || "Unknown profile"}` : entry.author || "Unknown profile"),
-              entry.state ? h.span.children(stateLabel(entry.state)) : null),
+              entry.state ? h.span.children(stateLabel(entry.state)) : null, badge(h, ctx, entry)),
             entry.replyTo ? h.p.class("parent-preview").children("Reply to ",
               idLink(h, ctx, parentId).id(`activity-parent-${entry.id}`).attr("aria-label", `Open parent #${parentId}`),
               parent ? ` (preview): ${summary}` : ": Preview unavailable") : null,
@@ -299,7 +319,8 @@ function discussion(h: Html.H<Message>, ctx: Context, feed: FeedState) {
       feed.problem ? h.p.class("caption").children(feed.problem === "not-found" ? "Thread not found on refresh. Showing the last successful read." : "Thread refresh failed. Showing the last successful read.") : null),
     thread.root.state ? h.section.class(`card task-state${thread.root.hold ? " gate" : ""}`).children(
       h.h3.children("Task state: ", stateLabel(thread.root.state)), question(h, ctx, thread.root, "thread"),
-      needs(h, ctx, thread.root, "thread"), lease(h, thread.root, ctx.now), verification(h, thread.root), outcome(h, ctx, thread.root, "thread"), creator(h, thread.root)) : null,
+      needs(h, ctx, thread.root, "thread"), lease(h, thread.root, ctx.now), verification(h, thread.root), outcome(h, ctx, thread.root, "thread"),
+      hint(h, thread.root), creator(h, thread.root)) : null,
     h.div.class("evidence").children(
       thread.partial ? h.p.class("caption").children("Some replies are not shown. The discussion is limited to 200 replies or 512 KiB.") : null,
       h.ol.class("discussion").children(messages.map((entry, i) => {
@@ -322,22 +343,48 @@ function discussion(h: Html.H<Message>, ctx: Context, feed: FeedState) {
   )
 }
 
+// Read once per page load: the previous visit's record is what this visit compares against.
+const storedVisits = (() => {
+  try { return localStorage.getItem(visitStorageKey) ?? "" } catch { return "" }
+})()
+
 export const App = Html.component({ name: "BoardViewer", model: modelSchema, message: Msg }).make({
   init: () => {
     const route = currentRoute()
-    return { route, feed: { target: targetOf(route) }, now: Date.now(), expanded: [], channels: document.getElementById("app")?.dataset.channels?.split(",").filter(Boolean) ?? [], filter: "All" as const }
+    return {
+      route, feed: { target: targetOf(route) }, now: Date.now(), expanded: [], channels: document.getElementById("app")?.dataset.channels?.split(",").filter(Boolean) ?? [],
+      filter: "All" as const, visits: storedVisits, visited: [], jump: ""
+    }
   },
   update: {
     Navigated: ($, { route }) => $.evolve({ route }),
     Received: ($, { feed, anchor }) => {
-      const step = $.evolve({ feed, now: Date.now(), ...(feed.snapshot ? { channels: feed.snapshot.channels } : {}) })
-      return anchor ? step.run(RestoreReadingAnchor.make(anchor).pipe(Command.asNoop)) : step
+      const snapshot = feed.snapshot
+      const channel = snapshot?.channel
+      const digest = snapshot ? [...new Map([...snapshot.tasks, ...snapshot.settled, ...snapshot.messages, ...snapshot.parents].map(entry => [entry.id, entry])).values()]
+        .map(({ id, state }) => ({ id, state })) : []
+      const record = snapshot && channel && !$.model.visited.includes(channel)
+        ? RecordVisit.make({ channel, at: snapshot.checkedAt, digest }) : undefined
+      const step = $.evolve({
+        feed, now: Date.now(),
+        ...(snapshot ? { channels: snapshot.channels } : {}),
+        ...(record && channel ? { visited: [...$.model.visited, channel] } : {})
+      })
+      const restored = anchor ? step.run(RestoreReadingAnchor.make(anchor).pipe(Command.asNoop)) : step
+      return record ? restored.run(record.pipe(Command.asNoop)) : restored
     },
     Tick: ($, { now }) => $.evolve({ now }),
     Toggle: ($, { key, button }) => $.evolve({ expanded: $.model.expanded.includes(key)
       ? $.model.expanded.filter(id => id !== key) : [...$.model.expanded, key] })
       .run(RevealDisclosure.make({ button }).pipe(Command.asNoop)),
-    Filtered: ($, { value }) => $.evolve({ filter: value })
+    Filtered: ($, { value }) => $.evolve({ filter: value }),
+    JumpTyped: ($, { value }) => $.evolve({ jump: value, jumpProblem: undefined }),
+    JumpSubmitted: ($) => {
+      const id = refId($.model.jump)
+      return id === undefined
+        ? $.evolve({ jumpProblem: "Enter a Board ID, like #248." })
+        : $.evolve({ jump: "" }).run(NavigateTo.make({ url: threadHref($.model.route, id) }).pipe(Command.asNoop))
+    }
   },
   subscriptions: () => [feed, clock],
   view: (h, model) => {
@@ -358,7 +405,9 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
       if (digits.test(entry.id)) entries.set(entry.id, entry)
     }
     const channel = snapshot?.channel || route.channel || model.channels[0] || ""
-    const ctx: Context = { route, entries, now, channel, expanded: new Set(model.expanded) }
+    const visit = visitOf(model.visits, channel)
+    const delta = changesSince([...entries.values()], visit)
+    const ctx: Context = { route, entries, now, channel, expanded: new Set(model.expanded), delta }
     const status = freshness(shown, now)
     const readFailed = shown.failed || shown.problem
     const content = route.thread ? discussion(h, ctx, shown) : snapshot
@@ -371,6 +420,16 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
         h.p.class("surface-id").children("omp-board / read-only"),
         h.h1.children(channel ? h.span.class("mono").children(channel) : "Board viewer"),
         h.div.class("head-tools").children(
+          h.form.class("jump").attr("role", "search").on("submit", Msg.JumpSubmitted()).children(
+            h.label.class("visually-hidden").attr("for", "jump-id").children("Board ID"),
+            h.input.id("jump-id").attr("type", "text").attr("name", "id").attr("inputmode", "numeric")
+              .attr("autocomplete", "off").attr("placeholder", "#ID").attr("aria-describedby", "jump-hint")
+              .value(model.jump).on("input", ({ value }) => Msg.JumpTyped({ value })),
+            h.button.class("jump-open").attr("type", "submit").children("Open"),
+            h.p.id("jump-hint").class("caption").attr("role", "status").children(model.jumpProblem ?? "")
+          ),
+          delta.fresh.size || delta.moved.size ? h.a.class("delta").attr("data-route", "").attr("href", href({ ...baseOf(route), view: "activity" }))
+            .children(`${delta.fresh.size} new`, delta.moved.size ? ` · ${delta.moved.size} changed` : "", " since your last visit") : null,
           h.p.class("freshness").children(h.span.id("status").attr("role", "status").attr("aria-live", "polite")
             .children(status, readFailed ? snapshot ? " · Refresh failed" : " · Read failed" : null),
             snapshot ? [" · Last read ", time(h, snapshot.checkedAt), ` (${ago(now, snapshot.checkedAt)})`] : null),

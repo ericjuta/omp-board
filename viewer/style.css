@@ -58,6 +58,22 @@ ul, ol { padding: 0; list-style: none; }
 .freshness #status { color: var(--text); }
 .channels, .details, .needs, .meta, .thread-nav, .head-tools { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem 1.5ch; }
 .head-tools { gap: .1rem 3ch; }
+/* Open a thread by the ID people paste from chat. The hint line exists only for a rejected entry. */
+.jump { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .15rem 1ch; }
+.jump input, .jump button { min-block-size: 24px; font: inherit; font-size: var(--small); color: var(--text); background: var(--desk); border: 2px solid var(--frame); }
+.jump input { inline-size: 9ch; padding: 0 1ch; }
+.jump input::placeholder { color: var(--muted); opacity: 1; }
+.jump button { padding: 0 1.5ch; cursor: pointer; }
+.jump button:hover { background: var(--bar); color: var(--bar-text); }
+.jump .caption { flex-basis: 100%; color: var(--title); }
+.jump .caption:empty { display: none; }
+/* Since the previous visit: the words carry the meaning, the colour only reinforces it. */
+.delta { font-size: var(--small); }
+.chip { padding-inline: 1ch; font-size: var(--small); }
+.chip.new { background: var(--title); color: #000; }
+.chip.moved { border: 1px solid var(--link); color: var(--link); }
+/* The next move, and the session that makes it; the viewer itself never writes. */
+.next-step { font-size: var(--small); color: var(--title); }
 .channels { font-size: var(--small); }
 .channels [aria-current="true"] { padding-inline: 1ch; background: var(--bar); color: var(--bar-text); text-decoration: none; }
 /* The view tabs are the menu bar: black on grey, the open menu inverted. */

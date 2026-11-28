@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { baseOf, href, routeFrom, targetForRoute, targetOf } from "./navigation.ts"
+import { baseOf, href, refId, routeFrom, targetForRoute, targetOf, threadHref } from "./navigation.ts"
 
 const parse = (url: string) => routeFrom(new URL(url, "http://viewer.invalid"))
 
@@ -18,6 +18,25 @@ test("canonical reply links preserve channel and view while using the reply ID f
   assert.deepEqual(targetOf(route), { channel: "acme/widget", thread: "8" })
   assert.equal(targetOf(parse("/live?thread=8")).thread, "8")
   assert.equal(targetOf(parse("/live?thread=4#main")).thread, "4")
+})
+
+test("an ID field accepts what people paste and refuses everything else", () => {
+  assert.equal(refId("248"), "248")
+  assert.equal(refId("#248"), "248")
+  assert.equal(refId("  #248 "), "248")
+  assert.equal(refId("0"), undefined)
+  assert.equal(refId("#0"), undefined)
+  assert.equal(refId(""), undefined)
+  assert.equal(refId("248x"), undefined)
+  assert.equal(refId("#12 48"), undefined)
+  assert.equal(refId("1".repeat(129)), undefined)
+})
+
+test("a jumped thread keeps the list it came from, and drops any reply fragment", () => {
+  const list = parse("/live?channel=acme%2Fwidget&view=activity")
+  assert.equal(threadHref(list, "248"), "/live?channel=acme%2Fwidget&view=activity&thread=248")
+  assert.equal(threadHref(parse("/live"), "248"), "/live?thread=248")
+  assert.equal(threadHref(parse("/live?thread=35#reply-84"), "248"), "/live?thread=248")
 })
 
 const message = (id: string, rootId = id) => ({ id, rootId, replyTo: rootId === id ? "" : rootId, author: "Ops", at: "2026-11-27T19:45:00Z", text: `Message ${id}`, state: "" })

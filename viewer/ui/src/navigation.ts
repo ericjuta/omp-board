@@ -38,6 +38,27 @@ interface Place { depth?: number; focus?: string; top?: number; list?: string }
 const place = (): Place => history.state?.viewer ?? {}
 const store = (viewer: Place, url?: string) => history.replaceState({ viewer }, "", url)
 
+/** A Board ID as people paste it: bare digits, or #-prefixed. Zero is not an ID. */
+export function refId(value: string): string | undefined {
+  const match = /^\s*#?(\d{1,128})\s*$/.exec(value)
+  return match && BigInt(match[1]!) > 0n ? match[1] : undefined
+}
+
+/** The current list, opened at one thread, so Back returns to what was on screen. */
+export const threadHref = (route: Route, id: string): string => href({ ...baseOf(route), thread: id, reply: "" })
+
+/** Open a route from a control that is not a link; same history and reveal rules as a clicked link. */
+export function go(url: string) {
+  const next = routeFrom(new URL(url, location.href))
+  if (href(next) === href(currentRoute())) return
+  const { focus: _oldFocus, ...previous } = place()
+  store({ ...previous, top: scrollY })
+  history.pushState({ viewer: {} }, "", url)
+  routeChanged()
+  if (next.thread) reveal({ id: `thread-${next.thread}` })
+  else reveal({ id: "main", top: 0 })
+}
+
 /** Replace a pasted reply lookup with the root URL, retaining a shareable reply fragment. */
 export function canonicalThread(root: string) {
   const route = currentRoute()

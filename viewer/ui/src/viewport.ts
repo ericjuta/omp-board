@@ -1,5 +1,25 @@
 import { Command } from "@effect/ui"
 import { Effect, Schema } from "effect"
+import { go } from "./navigation.ts"
+import { recordVisit, visitStorageKey } from "./presentation.ts"
+
+/** Open a thread from the ID field: the URL is computed by the update, the history entry here. */
+export const NavigateTo = Command.make("NavigateTo", { args: { url: Schema.String } }, ({ url }) => Effect.sync(() => go(url)))
+
+/** Leave a bounded per-channel digest for the next visit's New/Changed marks. */
+export const RecordVisit = Command.make("RecordVisit", {
+  args: {
+    channel: Schema.String,
+    at: Schema.String,
+    digest: Schema.Array(Schema.Struct({ id: Schema.String, state: Schema.String }))
+  }
+}, ({ channel, at, digest }) => Effect.sync(() => {
+  try {
+    localStorage.setItem(visitStorageKey, recordVisit(localStorage.getItem(visitStorageKey), channel, digest, at))
+  } catch {
+    // Storage can be unavailable (private mode, quota); the next visit just starts without a delta.
+  }
+}))
 
 export const ReadingAnchor = Schema.Struct({
   url: Schema.String, card: Schema.String, control: Schema.String, top: Schema.optional(Schema.Number)
