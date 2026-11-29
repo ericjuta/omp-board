@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { boardReader, viewerServer } from './server.mjs';
+import { boardReader, deviceTagResolver, nodesByAddress, viewerServer } from './server.mjs';
 import { parseServeConfig } from './serve-socket.mjs';
 
 const host = '127.0.0.1';
@@ -175,10 +175,10 @@ test('Tailscale Serve identity headers are not trusted over TCP', async t => {
 
 test('Tailscale Serve configuration requires the exact HTTPS authority, valid port and login', () => {
   const env = { VIEWER_AUTHORITY: `${serveHost}:11443`, VIEWER_LOGIN: serveLogin };
-  assert.deepEqual(parseServeConfig(env), { authority: env.VIEWER_AUTHORITY, login: serveLogin });
+  assert.deepEqual(parseServeConfig(env), { authority: env.VIEWER_AUTHORITY, login: serveLogin, tags: [] });
   for (const port of ['1', '65535']) {
     const authority = `${serveHost}:${port}`;
-    assert.deepEqual(parseServeConfig({ ...env, VIEWER_SERVE_PORT: port, VIEWER_AUTHORITY: authority }), { authority, login: serveLogin });
+    assert.deepEqual(parseServeConfig({ ...env, VIEWER_SERVE_PORT: port, VIEWER_AUTHORITY: authority }), { authority, login: serveLogin, tags: [] });
   }
   for (const port of ['', '0', '65536', '-1', '1.5', '1e3', ' 443']) {
     assert.throws(() => parseServeConfig({ ...env, VIEWER_SERVE_PORT: port }), /VIEWER_SERVE_PORT/);
@@ -189,6 +189,108 @@ test('Tailscale Serve configuration requires the exact HTTPS authority, valid po
   }
   assert.throws(() => parseServeConfig({ ...env, VIEWER_SERVE_PORT: '443', VIEWER_AUTHORITY: `${serveHost}:443` }), /VIEWER_AUTHORITY/);
   assert.throws(() => parseServeConfig({ ...env, VIEWER_LOGIN: '' }), /VIEWER_LOGIN/);
+});
+
+test('Tailscale Serve configuration accepts a tagged-device allowlist, with or without a login', () => {
+  const env = { VIEWER_AUTHORITY: `${serveHost}:11443`, VIEWER_LOGIN: serveLogin };
+  assert.deepEqual(parseServeConfig({ ...env, VIEWER_DEVICE_TAGS: 'tag:eric-macbook, tag:fold-eric' }),
+    { authority: env.VIEWER_AUTHORITY, login: serveLogin, tags: ['tag:eric-macbook', 'tag:fold-eric'] });
+  assert.deepEqual(parseServeConfig({ ...env, VIEWER_DEVICE_TAGS: 'tag:eric-macbook,tag:eric-macbook' }),
+    { authority: env.VIEWER_AUTHORITY, login: serveLogin, tags: ['tag:eric-macbook'] });
+  assert.deepEqual(parseServeConfig({ ...env, VIEWER_LOGIN: '', VIEWER_DEVICE_TAGS: 'tag:eric-macbook' }),
+    { authority: env.VIEWER_AUTHORITY, login: '', tags: ['tag:eric-macbook'] });
+  for (const tags of ['eric-macbook', 'tag:', 'tag:Erics-MacBook', 'tag:eric macbook', 'tag:eric-macbook,']) {
+    assert.throws(() => parseServeConfig({ ...env, VIEWER_DEVICE_TAGS: tags }), /VIEWER_DEVICE_TAGS/);
+  }
+  assert.throws(() => parseServeConfig({ ...env, VIEWER_LOGIN: '' }), /VIEWER_LOGIN/);
+});
+
+test('a tagged device is admitted only by the address Serve reports for a named tag', async t => {
+  const serve = parseServeConfig({ VIEWER_AUTHORITY: `${serveHost}:11443`, VIEWER_LOGIN: '', VIEWER_DEVICE_TAGS: 'tag:eric-macbook' });
+  const dir = await mkdtemp(join(tmpdir(), 'viewer-tags-'));
+  const socketPath = join(dir, 'viewer.sock');
+  const seen = [];
+  const deviceTags = async address => {
+    seen.push(address);
+    return address === '100.101.102.103' ? ['tag:eric-macbook'] : address === '100.101.102.104' ? ['tag:other'] : undefined;
+  };
+  let reads = 0;
+  const server = viewerServer(() => { reads++; return { messages: [], tasks: [] }; }, { serve, deviceTags, refreshMs: 0 }).listen(socketPath);
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  });
+  await once(server, 'listening');
+  const request = extra => serveStatus({ socketPath }, {
+    Host: serve.authority, Origin: `https://${serve.authority}`, 'Sec-Fetch-Site': 'same-origin', ...extra,
+  });
+  for (const [reason, extra] of [
+    ['no address', {}],
+    ['unlisted tag', { 'X-Forwarded-For': '100.101.102.104' }],
+    ['unknown device', { 'X-Forwarded-For': '100.101.102.105' }],
+    ['address list', { 'X-Forwarded-For': '100.101.102.103, 10.0.0.1' }],
+    ['not an address', { 'X-Forwarded-For': 'tag:eric-macbook' }],
+    ['a login alone is not enough when the login is unset', { 'Tailscale-User-Login': serveLogin }],
+  ]) {
+    assert.equal(await request(extra), 403, reason);
+  }
+  assert.equal(reads, 0);
+  assert.equal(await request({ 'X-Forwarded-For': '100.101.102.103' }), 200);
+  assert.equal(reads, 1);
+  assert.deepEqual(seen, ['100.101.102.104', '100.101.102.105', '100.101.102.103']);
+});
+
+test('node addresses come from Self and every peer, with tags or none', () => {
+  const nodes = nodesByAddress({
+    Self: { TailscaleIPs: ['100.64.0.1', 'fd7a::1'], Tags: ['tag:server'] },
+    Peer: {
+      a: { TailscaleIPs: ['100.64.0.2'], Tags: ['tag:eric-macbook'] },
+      b: { TailscaleIPs: ['100.64.0.3'], Tags: null },
+      c: { TailscaleIPs: ['100.64.0.4'] },
+      d: { HostName: 'no addresses' },
+    },
+  });
+  assert.deepEqual(nodes.get('100.64.0.1'), ['tag:server']);
+  assert.deepEqual(nodes.get('fd7a::1'), ['tag:server']);
+  assert.deepEqual(nodes.get('100.64.0.2'), ['tag:eric-macbook']);
+  assert.deepEqual(nodes.get('100.64.0.3'), []);
+  assert.deepEqual(nodes.get('100.64.0.4'), []);
+  assert.equal(nodes.size, 5);
+  assert.equal(nodesByAddress({}).size, 0);
+});
+
+test('the first device lookup reads the tailnet, then reuses it until it expires', async () => {
+  let calls = 0;
+  const status = { Self: { TailscaleIPs: ['100.64.0.1'], Tags: ['tag:server'] }, Peer: {} };
+  const resolve = deviceTagResolver({ refreshMs: 60_000, read: async () => { calls++; return status; } });
+  assert.deepEqual(await resolve('100.64.0.1'), ['tag:server']);
+  assert.deepEqual(await resolve('100.64.0.1'), ['tag:server']);
+  assert.equal(calls, 1);
+  assert.equal(await resolve('100.64.0.9'), undefined);
+  const always = deviceTagResolver({ refreshMs: 0, read: async () => { calls++; return status; } });
+  await always('100.64.0.1');
+  await always('100.64.0.1');
+  assert.equal(calls, 3);
+});
+
+test('a failing device lookup denies rather than admits', async t => {
+  const serve = parseServeConfig({ VIEWER_AUTHORITY: `${serveHost}:11443`, VIEWER_LOGIN: '', VIEWER_DEVICE_TAGS: 'tag:eric-macbook' });
+  const dir = await mkdtemp(join(tmpdir(), 'viewer-tags-fail-'));
+  const socketPath = join(dir, 'viewer.sock');
+  let reads = 0;
+  const server = viewerServer(() => { reads++; return { messages: [], tasks: [] }; }, {
+    serve, refreshMs: 0, deviceTags: async () => { throw new Error('tailscale unavailable'); },
+  }).listen(socketPath);
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  });
+  await once(server, 'listening');
+  const status = await serveStatus({ socketPath }, {
+    Host: serve.authority, Origin: `https://${serve.authority}`, 'Sec-Fetch-Site': 'same-origin', 'X-Forwarded-For': '100.101.102.103',
+  });
+  assert.equal(status, 403);
+  assert.equal(reads, 0);
 });
 
 test('pinned disposable Board: task and handoffs appear, other channels and secrets do not', { timeout: 30_000 }, async t => {

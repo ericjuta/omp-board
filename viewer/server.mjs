@@ -1,10 +1,15 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
 
 const HOST = '127.0.0.1';
 const LIMIT = 50;
@@ -377,9 +382,59 @@ export function boardReader({ channel: configured, boardPort = 4100, configHome 
   }, { channels, readThread, readHistory });
 }
 
-export function viewerServer(readSnapshot, { refreshMs = REFRESH_MS, serve } = {}) {
+const TAG_REFRESH_MS = 30_000;
+
+// Serve overwrites X-Forwarded-For with the calling node's tailnet address and drops
+// whatever its caller sent, so one address here is Tailscale's word for the device.
+// Serve never gives a tagged device a login; resolving that address to the node's
+// tags is what admits it, without opening the viewer to the rest of the tailnet.
+function sourceAddress(header) {
+  if (typeof header !== 'string') return undefined;
+  const address = header.trim();
+  return isIP(address) ? address : undefined;
+}
+
+// `Self` matters: a request from the serving node itself arrives with that node's
+// address, and it is a tailnet caller like any other.
+export function nodesByAddress(status) {
+  return new Map([status?.Self, ...Object.values(status?.Peer ?? {})].filter(Boolean).flatMap(node =>
+    (Array.isArray(node.TailscaleIPs) ? node.TailscaleIPs : [])
+      .map(ip => [ip, Array.isArray(node.Tags) ? node.Tags : []])));
+}
+
+export function deviceTagResolver({
+  bin = process.env.VIEWER_TAILSCALE_BIN || 'tailscale',
+  refreshMs = TAG_REFRESH_MS,
+  read = async () => JSON.parse((await run(bin, ['status', '--json'], { timeout: 3_000, maxBuffer: 8 * 1024 * 1024 })).stdout),
+} = {}) {
+  // `performance.now()` is near zero early in the process, so a zero start would
+  // look like a fresh cache and deny the first caller. Start expired instead.
+  let at = Number.NEGATIVE_INFINITY;
+  let byAddress = new Map();
+  return async address => {
+    if (performance.now() - at > refreshMs) {
+      byAddress = nodesByAddress(await read());
+      at = performance.now();
+    }
+    return byAddress.get(address);
+  };
+}
+
+export function viewerServer(readSnapshot, { refreshMs = REFRESH_MS, serve, deviceTags } = {}) {
   // One coalesced, cached read per configured channel; the key set is bounded by the reader's list.
   const reads = new Map();
+  const resolveTags = serve?.tags?.length ? deviceTags ?? deviceTagResolver() : undefined;
+  // Serve has already proven the caller is on the tailnet; this decides whether the
+  // caller is the operator's login or a device carrying one of the named tags.
+  const authorized = async request => {
+    const login = request.headers['tailscale-user-login'];
+    if (typeof login === 'string' && serve.login && login === serve.login) return true;
+    if (!resolveTags) return false;
+    const address = sourceAddress(request.headers['x-forwarded-for']);
+    if (address === undefined) return false;
+    const tags = await resolveTags(address).catch(() => undefined);
+    return Array.isArray(tags) && serve.tags.some(tag => tags.includes(tag));
+  };
   // Coalesce simultaneous thread reads, but do not keep an unbounded cache keyed by arbitrary IDs.
   const threads = new Map();
   // Only operator-configured paths are embedded. No Board read is needed to
@@ -426,7 +481,7 @@ export function viewerServer(readSnapshot, { refreshMs = REFRESH_MS, serve } = {
     };
     const address = server.address();
     const authority = serve ? serve.authority : `${HOST}:${address.port}`;
-    if (serve && (typeof address !== 'string' || !serve.login || req.headers['tailscale-user-login'] !== serve.login)) {
+    if (serve && (typeof address !== 'string' || !(await authorized(req)))) {
       return send(403, 'text/plain', 'Forbidden');
     }
     const { host, origin, 'sec-fetch-site': site } = req.headers;

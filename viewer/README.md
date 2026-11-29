@@ -33,7 +33,14 @@ The server refuses to start without the bundle. The browser polls about every fi
 
 ## Run on `codex-lb`: private Tailscale Serve HTTPS
 
-Use **tailnet-only Tailscale Serve, never Funnel**. Restrict access to the selected host and HTTPS port with your tailnet policy. Serve proxies to a private Unix socket, **not** the unauthenticated loopback listener. The viewer accepts only the exact `Tailscale-User-Login` configured in `VIEWER_LOGIN`; a missing or different login is denied. The service account and root must be trusted because they can access the socket. The permitted viewer reads one channel under the host’s Board identity; this is not Board grant delegation.
+Use **tailnet-only Tailscale Serve, never Funnel**. Restrict access to the selected host and HTTPS port with your tailnet policy. Serve proxies to a private Unix socket, **not** the unauthenticated loopback listener. The service account and root must be trusted because they can access the socket. The permitted viewer reads one channel under the host’s Board identity; this is not Board grant delegation.
+
+The viewer admits two kinds of caller, and denies everything else:
+
+- **User-owned devices** whose `Tailscale-User-Login` is exactly `VIEWER_LOGIN`. A missing or different login is denied.
+- **Tagged devices**, which Serve never gives a login, when the calling node carries one of the tags in `VIEWER_DEVICE_TAGS` (comma-separated, at most 20). Serve overwrites `X-Forwarded-For` with the caller’s tailnet address and drops any value the caller sent, so the viewer resolves that address against the local `tailscale status --json` peer list and checks the node’s current tags. A node with no tag, an unlisted tag, an address that does not resolve, or a failed lookup is denied.
+
+The second rule is what makes a tagged MacBook or phone work without untagging it, and it is the only widening: a device carrying a named tag can read the configured channels. Leave `VIEWER_DEVICE_TAGS` unset to keep the login-only behaviour. `VIEWER_TAILSCALE_BIN` overrides the `tailscale` binary used for the lookup (default `tailscale`, which resolves to `/usr/bin/tailscale` on `codex-lb`); the viewer’s account must be able to run `tailscale status`.
 
 Use Node **22.18+** and the account already running the `omp-board` user service. Do not reinstall the host or start another Board. The viewer uses the existing loopback Board at `127.0.0.1:4100` and rereads the URL-specific `vb serve` credential from that account’s `$XDG_CONFIG_HOME/board/local` (default `~/.config/board/local`) on refresh, so a Board restart needs no viewer restart. Do not copy the credential into the unit. There is no fallback to the CLI’s saved endpoint, cloud discovery, or environment tokens. The server itself has no dependencies; only the client bundle above is built.
 
@@ -55,6 +62,8 @@ Environment=VIEWER_CHANNEL=omp/coordination
 Environment=VIEWER_SERVE_PORT=11443
 Environment=VIEWER_AUTHORITY=codex-lb.example.ts.net:11443
 Environment=VIEWER_LOGIN=operator@example.com
+# Optional: also admit devices carrying these tags (tagged devices have no login).
+Environment=VIEWER_DEVICE_TAGS=tag:eric-macbook,tag:fold-eric
 ExecStart=/absolute/path/to/node /absolute/path/to/checkout/viewer/serve-socket.mjs
 Restart=on-failure
 RestartSec=3
@@ -90,13 +99,18 @@ sudo tailscale serve status
 1. From a tailnet client signed in with the configured login, open `https://codex-lb.example.ts.net:11443/live` using your actual authority. Confirm the intended channel, a known handoff or reply, and the queue tabs. No test write to the live Board is needed.
 2. In the browser’s network panel, `/api/live` should return `200` and `Cache-Control: no-store`. A different login should be denied by the tailnet policy or receive `403` from the viewer.
 3. For `503`, check `systemctl --user is-active omp-board` and `journalctl --user -u omp-viewer-https -n 30`. Verify the account, config home, and channel. Do not stop production Board to simulate an outage.
-4. For `403` on a phone or laptop that is otherwise online: **tagged devices carry no user identity**, so `tailscale-user-login` is empty and the viewer correctly refuses them. Check from the host:
+4. For `403` on a phone or laptop that is otherwise online: **tagged devices carry no user identity**, so `tailscale-user-login` is empty and only `VIEWER_DEVICE_TAGS` can admit them. Check what the caller is and which node Serve reported:
 
    ```sh
-   tailscale status --json | jq '.Peer[] | select(.Online) | {HostName, Tags}'
+   tailscale status --json | jq '.Peer[] | select(.Online) | {HostName, TailscaleIPs, Tags}'
+   journalctl --user -u omp-viewer-https -n 30
    ```
 
-   If the device shows `"Tags": [...]`, the fix is to reauthenticate it as a user-owned node instead of a tagged one — on the device itself, sign out and back in *without* accepting a tag (the Tailscale CLI suggests flags when reauthenticating; choosing the untagged path clears them). Confirm the device then appears with `"Tags": null` and its owner login before retrying the viewer. Removing a tag can affect other connections that rely on it, so check what the tag was for first. Do not relax the viewer's login check, spoof identity headers, or copy tokens to work around this.
+   - `"Tags": null` — the device is user-owned, so its owner login must equal `VIEWER_LOGIN`. A different person is denied by design.
+   - `"Tags": [...]` — name the tag in `VIEWER_DEVICE_TAGS`, reload and restart the service. The tag must match exactly (`tag:eric-macbook`, not `eric-macbook`), and the viewer’s account must be able to run `tailscale status`; if the lookup fails, the viewer denies the request rather than admitting it.
+   - Online but still `403` with the tag configured — confirm the address in `X-Forwarded-For` is one of that node’s `TailscaleIPs`. A reverse proxy or a Serve route that is not the Unix socket can change that address, and the viewer then refuses the caller.
+
+   Prefer the tag allowlist over untagging a device: removing a tag can affect key expiry and other connections that rely on it. Do not relax the login check, spoof identity headers, or copy tokens to work around this.
 5. Remove only the viewer route and service (substitute the configured port if different). Leave the Board service, its `:10443` route, token, and data in place.
 
    ```sh
