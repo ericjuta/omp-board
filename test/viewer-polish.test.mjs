@@ -767,8 +767,8 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
       }
     });
 
-    await t.test('the split workspace opens at the real 755px unfolded Fold viewport', async () => {
-      // The Pixel 10 Pro Fold gives a page 755×783 CSS px unfolded, with Chrome bars
+    await t.test('the split workspace opens at the estimated 755px unfolded Fold viewport', async () => {
+      // The Pixel 10 Pro Fold is estimated at 755×783 CSS px unfolded, with Chrome bars
       // taking it to about 755×663 on first load, so the split must appear at 750px.
       const { context, page } = await openPage({ width: 749, height: 663 });
       try {
@@ -814,7 +814,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         await checkLayout(page, issues, '750×663 split');
         assert.equal(issues.size, 0, [...issues].join('\n'));
 
-        // The real unfolded viewport: 755×783, and 755×663 once Chrome's bars take their share.
+        // The estimated unfolded viewport: 755×783, and 755×663 once Chrome's bars take their share.
         for (const [width, height, label] of [[755, 783, 'fold-full'], [755, 663, 'fold-chrome']]) {
           await page.setViewportSize({ width, height });
           await page.waitForFunction(() => getComputedStyle(document.querySelector('.pane-list')).display !== 'none', null, { timeout: limit });

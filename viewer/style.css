@@ -296,8 +296,8 @@ ui-tabs-panel[hidden] { display: none; }
 .discussion .marked { background: var(--pick); border-radius: var(--radius-small); }
 .date { font-size: var(--small); color: var(--muted); }
 .missing-page p { margin-top: .45rem; }
-/* Split workspace: the list or results stay beside the thread from 750px. The unfolded
-   Pixel 10 Pro Fold gives a page 755×783 CSS px (2.75 DPR), so a wider breakpoint would
+/* Split workspace: the list or results stay beside the thread from 750px. An unfolded
+   Pixel 10 Pro Fold is estimated at 755×783 CSS px (2.75 DPR), so a wider breakpoint would
    never split on the device it is named for; below the breakpoint the thread owns the column. */
 /* The rail reflows from one column to half width when a thread opens. Disable native
    scroll anchoring there so the explicit reveal, not the browser, chooses the scroll. */

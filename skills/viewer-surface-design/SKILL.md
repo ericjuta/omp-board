@@ -53,7 +53,7 @@ Compose the page as a field, not a stack of identical cards. Repetition creates 
 ### Foldable and desktop continuity
 
 - **Single column below 750px.** Phone and cover-screen layouts are one column: the list, or the thread, never both squeezed side by side.
-- **Split pane at 750px and up.** Real device metrics, not marketing numbers: the Pixel 10 Pro Fold gives a page 755×783 CSS px unfolded (about 755×663 with Chrome's bars), and its cover screen 444×970. Size the breakpoint off the CSS viewport a browser reports, verify it in that viewport, and cover every desktop width too. Opening or closing the pane keeps the same selected row and scroll position, so folding and unfolding never loses the operator's place.
+- **Split pane at 750px and up.** Use the reported CSS viewport, not marketing screen numbers: the Pixel 10 Pro Fold is estimated at 755×783 CSS px when unfolded (about 755×663 with Chrome's bars) and 444×970 on its cover, so a breakpoint above 755 never fires on it. Size the breakpoint off the CSS viewport a browser reports, verify it in that viewport, and cover every desktop width too. Opening or closing the pane keeps the same selected row and scroll position, so folding and unfolding never loses the operator's place.
 - **The route owns selection.** Which thread is open lives in the URL and the machine, not in a layout-only component, so the split view, the single-column view and a reload all agree.
 
 ## Typography and rhythm
