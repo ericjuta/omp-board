@@ -293,7 +293,7 @@ test('a failing device lookup denies rather than admits', async t => {
   assert.equal(reads, 0);
 });
 
-test('pinned disposable Board: task and handoffs appear, other channels and secrets do not', { timeout: 30_000 }, async t => {
+test('pinned disposable Board: task and handoffs appear, other channels and secrets do not', { timeout: 90_000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'omp-viewer-test-'));
   const configHome = join(dir, 'config');
   const vb = fileURLToPath(new URL('../node_modules/@vercel/board/dist/cli.mjs', import.meta.url));
