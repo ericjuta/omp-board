@@ -10,7 +10,9 @@ export type Outcome = 'ok' | 'failed' | 'timeout' | 'stopped';
 
 // Classic BPF over seccomp_data. Kill on unexpected ABI (including compat and
 // x32); return EPERM for socket creation and io_uring (which can create sockets
-// without the socket syscall). No connected sockets or host FDs are passed in.
+// without the socket syscall). Host descriptors the supervisor happened to have
+// open are not CLOEXEC, so bwrap passes them into the sandbox; the wrapper below
+// closes them before the worker starts.
 function socketFilter(): Buffer<ArrayBuffer> {
   const abi = process.arch === 'x64' ? [0xc000003e, 41] :
     process.arch === 'arm64' ? [0xc00000b7, 198] : undefined;
@@ -52,7 +54,12 @@ function launch(executable: string, input: string, signal: AbortSignal, deadline
     '--ro-bind-data', '4', '/job', '--remount-ro', '/',
     '--setenv', 'PATH', '/usr/bin', '--setenv', 'HOME', '/tmp', '--setenv', 'TMPDIR', '/tmp',
     '--setenv', 'LANG', 'C', '--chdir', '/work', '--',
-    '/usr/bin/sh', '-c', 'exec "$@" </job', 'offline-worker', '/usr/bin/prlimit', '--cpu=25:25', '--as=2147483648:2147483648', '--nproc=64:64',
+    // Close inherited descriptors before exec'ing the worker: bwrap only closes
+    // what it owns, so a supervisor pipe or socket would otherwise survive into
+    // the sandbox (and an inherited socket sidesteps the seccomp filter). dash,
+    // Ubuntu's sh, cannot address fds above 9; bash can, and dispatcher/run
+    // already requires it. `{n}` expands to the loop's fd number.
+    '/usr/bin/bash', '-c', 'n=3; while (( n <= 255 )); do exec {n}<&- 2>/dev/null; n=$(( n + 1 )); done; exec "$@" </job', 'offline-worker', '/usr/bin/prlimit', '--cpu=25:25', '--as=2147483648:2147483648', '--nproc=64:64',
     '--nofile=128:128', '--fsize=8388608:8388608', '--core=0:0', '--', probe ? '/usr/bin/true' : '/worker',
   ];
   return new Promise(resolve => {
