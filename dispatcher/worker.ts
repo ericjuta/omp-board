@@ -54,12 +54,13 @@ function launch(executable: string, input: string, signal: AbortSignal, deadline
     '--ro-bind-data', '4', '/job', '--remount-ro', '/',
     '--setenv', 'PATH', '/usr/bin', '--setenv', 'HOME', '/tmp', '--setenv', 'TMPDIR', '/tmp',
     '--setenv', 'LANG', 'C', '--chdir', '/work', '--',
-    // Close inherited descriptors before exec'ing the worker: bwrap only closes
-    // what it owns, so a supervisor pipe or socket would otherwise survive into
-    // the sandbox (and an inherited socket sidesteps the seccomp filter). dash,
-    // Ubuntu's sh, cannot address fds above 9; bash can, and dispatcher/run
-    // already requires it. `{n}` expands to the loop's fd number.
-    '/usr/bin/bash', '-c', 'n=3; while (( n <= 255 )); do exec {n}<&- 2>/dev/null; n=$(( n + 1 )); done; exec "$@" </job', 'offline-worker', '/usr/bin/prlimit', '--cpu=25:25', '--as=2147483648:2147483648', '--nproc=64:64',
+    // Close every descriptor the sandbox inherited beyond stdio before exec'ing
+    // the worker: bwrap only closes what it owns, so a supervisor pipe or socket
+    // would otherwise survive into the sandbox, and an inherited socket sidesteps
+    // the seccomp filter. Enumerate /proc/self/fd so there is no fd ceiling; dash,
+    // Ubuntu's sh, cannot address fds above 9, and dispatcher/run already requires
+    // bash. The enumeration's own directory fd closes itself harmlessly.
+    '/usr/bin/bash', '-c', 'for fd in /proc/self/fd/[0-9]*; do n=${fd##*/}; case $n in 0|1|2) ;; *) eval "exec $n>&-" 2>/dev/null ;; esac; done; exec "$@" </job', 'offline-worker', '/usr/bin/prlimit', '--cpu=25:25', '--as=2147483648:2147483648', '--nproc=64:64',
     '--nofile=128:128', '--fsize=8388608:8388608', '--core=0:0', '--', probe ? '/usr/bin/true' : '/worker',
   ];
   return new Promise(resolve => {

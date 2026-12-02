@@ -129,10 +129,13 @@ assert not os.path.exists(${JSON.stringify(secret)})
 assert not os.path.exists('/run/user/${process.getuid!()}')
 assert stat.S_ISREG(os.fstat(0).st_mode)
 # The job is on its own regular file and the wrapper closes every descriptor it
-# inherited. The interpreter may reopen its own runtime files (Python 3.14 keeps
-# libffi open inside /usr/lib after importing ctypes), so assert that nothing
-# outside the sandbox mounts is reachable rather than pinning an fd number.
-allowed = ('/dev/null', 'pipe:', 'socket:', 'anon_inode:', '/job', '/proc/', '/usr/', '/dev/')
+# inherited beyond stdio. The interpreter may reopen its own runtime files
+# (Python 3.14 keeps libffi open inside /usr/lib after importing ctypes), so
+# assert that no descriptor reaches anything outside the sandbox mounts rather
+# than pinning an fd number. Pipes and sockets are not in the allowlist: an
+# inherited supervisor pipe or socket is exactly the leak this must catch.
+allowed = ('/dev/null', 'anon_inode:', '/job', '/proc/', '/usr/', '/dev/')
+assert os.readlink('/proc/self/fd/0').startswith('/job')
 for name in os.listdir('/proc/self/fd'):
     if name in {'0', '1', '2'}:
         continue
