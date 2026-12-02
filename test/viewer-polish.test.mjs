@@ -169,10 +169,13 @@ async function measureLayout(page) {
       return true;
     }
     const identify = el => el.id ? `#${el.id}` : `${el.localName}${[...el.classList].map(name => `.${name}`).join('')}`;
+    // Layout returns fractional boxes, so a 24px minimum can measure 23.99997 at DPR 1.
+    // Tolerate that float error only; a value a real font or padding produces is far larger.
+    const epsilon = 0.01;
     const smallTargets = [];
     for (const element of document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [role="link"], [role="tab"]')) {
       for (const rect of element.getClientRects()) {
-        if ((rect.width < 24 || rect.height < 24) && painted(element, rect, true)) {
+        if ((rect.width < 24 - epsilon || rect.height < 24 - epsilon) && painted(element, rect, true)) {
           smallTargets.push(`${identify(element)} ${JSON.stringify(element.textContent.trim())}: ${rect.width}×${rect.height} CSS px (lh=${css(element).lineHeight} min=${css(element).minBlockSize} fs=${css(element).fontSize} transform=${css(element).transform} dpr=${devicePixelRatio})`);
         }
       }
@@ -184,7 +187,7 @@ async function measureLayout(page) {
       const element = node.parentElement;
       const text = node.textContent.trim();
       const size = parseFloat(css(element).fontSize);
-      if (!text || size >= 12) continue;
+      if (!text || size >= 12 - epsilon) continue;
       range.selectNodeContents(node);
       if ([...range.getClientRects()].some(rect => painted(element, rect))) {
         smallText.add(`${identify(element)} ${JSON.stringify(text.slice(0, 80))}: ${size} CSS px`);
@@ -375,7 +378,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         assert.equal(folded.size, 0, [...folded].join('\n'));
         await shoot(page, 'thread-390x844-light', false);
 
-        for (const [width, height] of [[840, 880], [1365, 768]]) {
+        for (const [width, height] of [[755, 783], [1365, 768]]) {
           await page.setViewportSize({ width, height });
           await waitFor(page.locator('.pane-list'), 'visible');
           assert.equal(await page.locator('.thread[data-thread-route]').getAttribute('data-thread-route'), route, `the thread changed at ${width}px`);
@@ -572,7 +575,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
 
     await t.test('translucency is the single sticky nav bar; light and dark keep contrast and layout', async () => {
       for (const colorScheme of ['light', 'dark']) {
-        const { context, page } = await openPage({ width: 840, height: 880 }, { colorScheme });
+        const { context, page } = await openPage({ width: 755, height: 783 }, { colorScheme });
         try {
           await load(page);
           await waitFor(page.locator('.overview'));
@@ -587,7 +590,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
           await page.evaluate(() => document.fonts.ready);
 
           const issues = new Set();
-          await checkLayout(page, issues, `${colorScheme} 840×880`);
+          await checkLayout(page, issues, `${colorScheme} 755×783`);
           assert.equal(issues.size, 0, [...issues].join('\n'));
 
           const pairs = await contrastReport(page, [
@@ -629,13 +632,13 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
           assert.match(blur.nav.background, /0\.82/, `${colorScheme}: the sticky nav has no translucent fallback-gated background (${blur.nav.background})`);
           assert.match(blur.nav.filter, /blur\(12px\)/);
 
-          await shoot(page, `thread-840x880-${colorScheme}`, false);
+          await shoot(page, `thread-755x783-${colorScheme}`, false);
           await page.locator('.pane-detail .thread-nav a[data-back]').click();
           await waitFor(page.locator('.overview'));
           // Let the Back reveal finish restoring its own offset before taking the first-screen picture.
           await page.waitForTimeout(200);
           await page.evaluate(() => scrollTo(0, 0));
-          await shoot(page, `overview-840x880-${colorScheme}`, false);
+          await shoot(page, `overview-755x783-${colorScheme}`, false);
           await page.setViewportSize({ width: 1365, height: 768 });
           await page.waitForTimeout(50);
           await shoot(page, `overview-1365x768-${colorScheme}`, false);
@@ -764,6 +767,110 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
       }
     });
 
+    await t.test('the split workspace opens at the real 755px unfolded Fold viewport', async () => {
+      // The Pixel 10 Pro Fold gives a page 755×783 CSS px unfolded, with Chrome bars
+      // taking it to about 755×663 on first load, so the split must appear at 750px.
+      const { context, page } = await openPage({ width: 749, height: 663 });
+      try {
+        await load(page);
+        await waitFor(page.locator('.overview'));
+        const ids = await readyIds(page);
+        assert.ok(ids.length > 2, 'the overview rail has no ready rows');
+        const target = ids[2].replace('overview-link-', '');
+        await page.locator(readySelector(target)).click();
+        await waitFor(page.locator('.thread[data-thread-route]'));
+        await page.evaluate(() => document.fonts.ready);
+        const route = await page.locator('.thread[data-thread-route]').getAttribute('data-thread-route');
+        const state = () => page.evaluate(() => {
+          const workspace = getComputedStyle(document.querySelector('.workspace'));
+          return {
+            list: getComputedStyle(document.querySelector('.pane-list')).display,
+            workspace: workspace.display,
+            columns: workspace.gridTemplateColumns,
+            detail: getComputedStyle(document.querySelector('.pane-detail')).position,
+            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          };
+        });
+
+        // One pixel below the breakpoint: the thread owns the whole column.
+        const below = await state();
+        assert.equal(below.list, 'none', 'the list rail is shown one pixel below the split breakpoint');
+        assert.equal(below.workspace, 'block', 'the workspace splits below 750px');
+        assert.equal(below.detail, 'static', 'the thread is sticky below 750px');
+        assert.equal(below.overflow, 0, `749px overflows by ${below.overflow}px`);
+
+        await page.setViewportSize({ width: 750, height: 663 });
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('.pane-list')).display !== 'none', null, { timeout: limit });
+        const at = await state();
+        assert.equal(at.list, 'block', 'the list rail is missing exactly at 750px');
+        assert.equal(at.workspace, 'grid', 'the workspace has not split exactly at 750px');
+        assert.equal(at.columns.split(' ').length, 2, `expected two split columns at 750px, got ${at.columns}`);
+        assert.equal(at.detail, 'sticky', 'the thread is not sticky exactly at 750px');
+        assert.equal(at.overflow, 0, `750px overflows by ${at.overflow}px`);
+        assert.equal(await page.locator('.thread[data-thread-route]').getAttribute('data-thread-route'), route, 'the thread changed when the split opened');
+        assert.equal(await page.locator('[data-rail] [aria-current="true"]').getAttribute('id'), `overview-card-${target}`, 'the split lost the selected row');
+        assert.equal(await page.locator('.pane-detail .thread-nav a[data-back]').isVisible(), true, 'Back is offscreen at 750px');
+        const issues = new Set();
+        await checkLayout(page, issues, '750×663 split');
+        assert.equal(issues.size, 0, [...issues].join('\n'));
+
+        // The real unfolded viewport: 755×783, and 755×663 once Chrome's bars take their share.
+        for (const [width, height, label] of [[755, 783, 'fold-full'], [755, 663, 'fold-chrome']]) {
+          await page.setViewportSize({ width, height });
+          await page.waitForFunction(() => getComputedStyle(document.querySelector('.pane-list')).display !== 'none', null, { timeout: limit });
+          const real = await state();
+          assert.equal(real.workspace, 'grid', `the Pixel 10 Pro Fold does not split at ${label} ${width}×${height}`);
+          assert.equal(real.overflow, 0, `${label} ${width}×${height} overflows by ${real.overflow}px`);
+          const realIssues = new Set();
+          await checkLayout(page, realIssues, `${label} ${width}×${height}`);
+          assert.equal(realIssues.size, 0, [...realIssues].join('\n'));
+          assert.equal(await page.locator('.thread[data-thread-route]').getAttribute('data-thread-route'), route, `the thread changed at ${label}`);
+          await shoot(page, `thread-${label}-${width}x${height}`, false);
+        }
+
+        await page.setViewportSize({ width: 749, height: 663 });
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('.pane-list')).display === 'none', null, { timeout: limit });
+        assert.equal(await page.locator('.thread[data-thread-route]').getAttribute('data-thread-route'), route, 'closing the split changed the thread');
+        assert.equal((await state()).overflow, 0, 'closing the split introduced horizontal overflow');
+      } finally {
+        await context.close();
+      }
+    });
+
+    await t.test('a 444×970 Fold cover screen keeps one column and the gate above the fold', async () => {
+      const { context, page } = await openPage({ width: 444, height: 970 }, { hasTouch: true, isMobile: true });
+      try {
+        await load(page);
+        await waitFor(page.locator('.overview'));
+        assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), true, 'the cover-screen context is not coarse');
+        const issues = new Set();
+        await checkLayout(page, issues, '444×970 cover overview');
+        const fold = await gateFold(page, ['How many days should we keep the old checkout data?']);
+        const gate = fold.rows[0];
+        assert.ok(gate?.visible, 'the human gate question is not visible on the cover screen');
+        assert.ok(gate.top >= 0 && gate.bottom <= fold.height, `the cover-screen gate sits at y=${gate.top.toFixed(1)}–${gate.bottom.toFixed(1)} of ${fold.height}`);
+        assert.equal(fold.scrollY, 0, 'the cover-screen overview was scrolled before the fold was measured');
+        assert.equal(issues.size, 0, [...issues].join('\n'));
+        const short = await page.evaluate(() => [...document.querySelectorAll('.search input, .search button, .thread-nav a, .channels a, button')]
+          .filter(element => element.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+          .flatMap(element => [...element.getClientRects()].filter(rect => rect.height > 0 && rect.height < 44 - 0.01)
+            .map(rect => `${element.id || element.className}: ${rect.height.toFixed(1)}px`)));
+        assert.deepEqual(short, [], `cover-screen controls below 44px: ${JSON.stringify(short)}`);
+        await shoot(page, 'overview-444x970-light', false);
+
+        // Still the cover display: a thread keeps the whole column and never overflows.
+        const ids = await readyIds(page);
+        await page.locator(readySelector(ids[1].replace('overview-link-', ''))).click();
+        await waitFor(page.locator('.thread[data-thread-route]'));
+        assert.equal(await page.locator('.pane-list').isVisible(), false, 'the cover screen shows the split rail');
+        const thread = new Set();
+        await checkLayout(page, thread, '444×970 cover thread');
+        assert.equal(thread.size, 0, [...thread].join('\n'));
+        await shoot(page, 'thread-444x970-light', false);
+      } finally {
+        await context.close();
+      }
+    });
     await t.test('a touch cover screen keeps the human gate above the fold with 44px targets', async () => {
       const { context, page } = await openPage({ width: 320, height: 568 }, { hasTouch: true, isMobile: true });
       try {
@@ -780,7 +887,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         assert.equal(issues.size, 0, [...issues].join('\n'));
         const short = await page.evaluate(() => [...document.querySelectorAll('.search input, .search button, .thread-nav a, .channels a, button')]
           .filter(element => element.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
-          .flatMap(element => [...element.getClientRects()].filter(rect => rect.height > 0 && rect.height < 44)
+          .flatMap(element => [...element.getClientRects()].filter(rect => rect.height > 0 && rect.height < 44 - 0.01)
             .map(rect => `${element.id || element.className}: ${rect.height.toFixed(1)}px`)));
         assert.deepEqual(short, [], `coarse-pointer controls below 44px: ${JSON.stringify(short)}`);
         await shoot(page, 'overview-320x568-touch-light', false);

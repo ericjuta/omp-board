@@ -296,14 +296,15 @@ ui-tabs-panel[hidden] { display: none; }
 .discussion .marked { background: var(--pick); border-radius: var(--radius-small); }
 .date { font-size: var(--small); color: var(--muted); }
 .missing-page p { margin-top: .45rem; }
-/* Split workspace: the list or results stay beside the thread from 820px, the width
-   of an unfolded Pixel 10 Pro Fold; below it the thread takes the whole column. */
+/* Split workspace: the list or results stay beside the thread from 750px. The unfolded
+   Pixel 10 Pro Fold gives a page 755×783 CSS px (2.75 DPR), so a wider breakpoint would
+   never split on the device it is named for; below the breakpoint the thread owns the column. */
 /* The rail reflows from one column to half width when a thread opens. Disable native
    scroll anchoring there so the explicit reveal, not the browser, chooses the scroll. */
 .workspace { display: block; min-inline-size: 0; overflow-anchor: none; }
 .pane-list { display: none; min-inline-size: 0; }
 .pane-detail { min-inline-size: 0; }
-@media (min-width: 51.25rem) {
+@media (min-width: 46.875rem) {
   .workspace {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);

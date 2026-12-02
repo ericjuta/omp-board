@@ -52,8 +52,8 @@ Compose the page as a field, not a stack of identical cards. Repetition creates 
 
 ### Foldable and desktop continuity
 
-- **Single column below 820px.** Phone and cover-screen layouts are one column: the list, or the thread, never both squeezed side by side.
-- **Split pane at 820px and up.** Covers the unfolded Pixel 10 Pro Fold (~840px) and every desktop width: a list/search rail beside a thread reader. Opening or closing the pane keeps the same selected row and scroll position, so folding and unfolding never loses the operator's place.
+- **Single column below 750px.** Phone and cover-screen layouts are one column: the list, or the thread, never both squeezed side by side.
+- **Split pane at 750px and up.** Real device metrics, not marketing numbers: the Pixel 10 Pro Fold gives a page 755×783 CSS px unfolded (about 755×663 with Chrome's bars), and its cover screen 444×970. Size the breakpoint off the CSS viewport a browser reports, verify it in that viewport, and cover every desktop width too. Opening or closing the pane keeps the same selected row and scroll position, so folding and unfolding never loses the operator's place.
 - **The route owns selection.** Which thread is open lives in the URL and the machine, not in a layout-only component, so the split view, the single-column view and a reload all agree.
 
 ## Typography and rhythm
@@ -114,7 +114,7 @@ Render the actual surface (`VIEWER_SCREENSHOTS=<dir> npm run test:viewer-visual`
 4. Surfaces: every border earned; translucency only on the sticky nav; remove anything that repairs weak hierarchy.
 5. Data honesty: caps disclosed, scales shared, no color without meaning.
 6. Motion and input: hover only on fine pointers, reduced-motion removes movement, nothing animates the refresh or ticks, and every tap target is at least 24×24px.
-7. Ergonomics: at 320px and on a phone the sticky nav clears safe areas, the gate is above the fold, and Back or fold/unfold restores scroll and focus; at 820px and up the list+reader split keeps the same selection.
+7. Ergonomics: at 320px, 444×970 (Fold cover) and on a phone the sticky nav clears safe areas, the gate is above the fold, and Back or fold/unfold restores scroll and focus; at 750px and up, including the unfolded Fold's 755×783 and 755×663, the list+reader split keeps the same selection.
 
 Fix the highest-impact systemic defect, render again, repeat until no known material issue remains. Keep this critique internal; deliver the implementation, not a process diary.
 
