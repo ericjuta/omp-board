@@ -9,9 +9,23 @@ import { defineConfig } from "vite-plus"
 // and unit/E2E chain; the type tasks and `test:services` are disjoint from it
 // and therefore safe to run beside it.
 export default defineConfig({
-  // This package's tests are `node:test` files run by the tasks below. Without
-  // this, a bare `vp test` here would hand them to Vitest and fail them all.
-  test: { include: [] },
+  // Every checkout suite is a Vitest suite (`node:assert` kept as-is). The UI
+  // suite is deliberately out of scope: it belongs to `viewer/ui`'s own Vite+
+  // instance, and running it from here would load a second Vitest.
+  test: {
+    include: [
+      "test/*.test.ts",
+      "test/*.test.mjs",
+      "dispatcher/*.test.ts",
+      "publisher/*.test.ts",
+      "eval/consensus/*.test.ts",
+      "viewer/*.test.mjs",
+    ],
+    // These suites spawn real processes and boards; the default 5s budget is
+    // for pure unit tests. Per-test timeouts in the suites still tighten it.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+  },
   run: {
     // Gates must do real work on every invocation. A cached pass would answer
     // for a tree that has since changed.
@@ -24,13 +38,26 @@ export default defineConfig({
       "types:dispatcher": "effect-tsgo tsrs --noEmit -p dispatcher/tsconfig.json",
       "types:publisher": "effect-tsgo tsrs --noEmit -p publisher/tsconfig.json",
       "types:consensus": "effect-tsgo tsrs --noEmit -p eval/consensus/tsconfig.json",
+      "types:test": "effect-tsgo tsrs --noEmit -p test/tsconfig.json",
 
       // Plugin tests: the board contract against a real disposable `vb serve`,
       // and the host installer against a sandboxed HOME and fake systemctl.
-      "test:board": "node --test test/board.test.ts",
+      "test:board": "vp test run test/board.test.ts",
       "test:host": "bash test/host-install.sh",
       "test:services":
-        "node --test dispatcher/*.test.ts publisher/*.test.ts eval/consensus/*.test.ts",
+        "vp test run dispatcher publisher eval/consensus",
+
+      // One service suite on its own, for the READMEs that point at a single
+      // project. All three are included in `test:services`.
+      "test:dispatcher": "vp test run dispatcher",
+      "test:publisher": "vp test run publisher",
+      "test:consensus": "vp test run eval/consensus",
+
+      // The viewer integration suite: Node, real `vb serve`, no browser.
+      "test:viewer-node": {
+        command: "vp test run viewer",
+        dependsOn: ["build:viewer"],
+      },
 
       // Viewer build. Keeps the pinned UI dependencies refreshed, as the old
       // `build:viewer` script did.
@@ -46,26 +73,26 @@ export default defineConfig({
           "vp run types:ui",
           "npm --prefix viewer/ui run build",
           "npm --prefix viewer/ui run test",
-          "node --test viewer/*.test.mjs test/viewer-visual.test.mjs test/viewer-search.test.mjs test/viewer-markdown-e2e.test.mjs test/viewer-polish.test.mjs",
+          "vp test run viewer test/viewer",
         ],
       },
 
       // One suite at a time. Each depends on the bundle so it never measures a
       // stale build.
       "test:viewer-visual": {
-        command: "node --test test/viewer-visual.test.mjs",
+        command: "vp test run test/viewer-visual",
         dependsOn: ["build:viewer"],
       },
       "test:viewer-search": {
-        command: "node --test test/viewer-search.test.mjs",
+        command: "vp test run test/viewer-search",
         dependsOn: ["build:viewer"],
       },
       "test:viewer-markdown": {
-        command: "node --test test/viewer-markdown-e2e.test.mjs",
+        command: "vp test run test/viewer-markdown-e2e",
         dependsOn: ["build:viewer"],
       },
       "test:viewer-polish": {
-        command: "node --test test/viewer-polish.test.mjs",
+        command: "vp test run test/viewer-polish",
         dependsOn: ["build:viewer"],
       },
 
@@ -73,7 +100,7 @@ export default defineConfig({
       // comes from the dependencies, which vite-plus fails fast on.
       check: {
         command: "echo check: type, board and host-install gates passed",
-        dependsOn: ["types", "test:board", "test:host"],
+        dependsOn: ["types", "types:test", "test:board", "test:host"],
       },
       coordination: {
         command: "echo coordination: viewer, service and consensus gates passed",

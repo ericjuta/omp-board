@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { test } from "vitest"
+import { test } from "@effect/vitest"
 import { backTo, baseOf, href, openDocument, refId, routeFrom, targetForRoute, targetOf, threadHref } from "./navigation.ts"
 
 const parse = (url: string) => routeFrom(new URL(url, "http://viewer.invalid"))

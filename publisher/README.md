@@ -72,7 +72,7 @@ The Git push and GitHub PR API are not one transaction. GitHub accepts branch na
 
 ```sh
 npx --no-install tsc -p publisher
-node --test publisher/*.test.ts
+vp run test:publisher
 ```
 
 The tests use disposable local Git repositories and mocked GitHub responses. They cover valid creates and updates, missing/forged/expired approvals, changed patches and targets, stale or shared PR heads, real Git lease failures, ignored Git config/hooks, and partial failures.

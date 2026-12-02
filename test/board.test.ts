@@ -3,15 +3,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
-import { test } from 'node:test';
-import type { TestContext } from 'node:test';
+import { test, type TestContext } from '@effect/vitest';
 import { serveBoard } from './serve.ts';
 import { command, endpoint, joinBrief, localURL, provenance, repoChannel, runBoard, saveEndpointIn, sessionProfile } from '../src/board.ts';
 import type { BoardInput } from '../src/board.ts';
 
 function sandbox(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'omp-board-test-'));
-  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  t.onTestFinished(() => rmSync(dir, { force: true, recursive: true }));
   return dir;
 }
 
@@ -189,7 +188,7 @@ test('two sessions race for one real vb lease; only the current holder can renew
   const env = { HOME: home, PATH: dirname(process.execPath), TMPDIR: home };
   assert.match(basename(process.execPath), /^node(?:\.exe)?$/, 'test expects to run under Node');
   let stop: (() => Promise<void>) | undefined;
-  t.after(async () => {
+  t.onTestFinished(async () => {
     await stop?.();
     rmSync(home, { force: true, recursive: true });
   });
@@ -372,7 +371,7 @@ test('Markdown source reaches every producer and reader unchanged; only presenta
   const home = mkdtempSync(join(tmpdir(), 'omp-board-markdown-'));
   const env = { HOME: home, PATH: dirname(process.execPath), TMPDIR: home };
   let stop: (() => Promise<void>) | undefined;
-  t.after(async () => {
+  t.onTestFinished(async () => {
     await stop?.();
     rmSync(home, { force: true, recursive: true });
   });

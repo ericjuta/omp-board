@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { test } from "vitest"
+import { test } from "@effect/vitest"
 import { dependencyTree, maxTreeBreadth, maxTreeDepth } from "./deptree.ts"
 import type { Entry } from "./snapshot.ts"
 

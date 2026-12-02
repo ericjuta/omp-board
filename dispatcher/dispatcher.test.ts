@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import test from 'node:test';
+import { test } from '@effect/vitest';
 import { endpoint, label, localBoard, type Claim } from './board.ts';
 import { dispatchOnce } from './dispatch.ts';
 import { prepareWorker } from './worker.ts';
@@ -108,7 +108,7 @@ test('scope, credential and claim proof stay on fixed non-redirecting Board call
 
 test('real sandbox: credential canary, filesystem, socket denial, deadline, abort', { timeout: 10_000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'omp-worker-test-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'worker');
   const secret = join(dir, 'secret');
   const marker = `ompw-${dir.slice(-6)}`;
@@ -119,7 +119,7 @@ test('real sandbox: credential canary, filesystem, socket denial, deadline, abor
   }
   await writeFile(secret, 'secret-canary');
   process.env.GITHUB_TOKEN = 'secret-canary';
-  t.after(() => { delete process.env.GITHUB_TOKEN; });
+  t.onTestFinished(() => { delete process.env.GITHUB_TOKEN; });
   await writeFile(path, `#!/usr/bin/python3
 import ctypes, errno, json, os, socket, stat, sys, time
 job = json.load(sys.stdin)
@@ -173,10 +173,9 @@ test('entrypoint is opt-in and honors an already-held host lock', async t => {
   const info = await stat(dir).catch(() => null);
   if (!info?.isDirectory() || info.uid !== process.getuid!() || (info.mode & 0o777) !== 0o700) {
     t.skip('no systemd user runtime directory');
-    return;
   }
   const locker = spawn('/usr/bin/flock', [dir + '/omp-board-dispatcher.lock', '/bin/sh', '-c', 'echo locked; exec sleep 10'], { stdio: ['ignore', 'pipe', 'ignore'], detached: true });
-  t.after(async () => { if (locker.exitCode === null && locker.signalCode === null && locker.pid) {
+  t.onTestFinished(async () => { if (locker.exitCode === null && locker.signalCode === null && locker.pid) {
     const closed = once(locker, 'close'); process.kill(-locker.pid, 'SIGTERM'); await closed;
   } });
   await once(locker.stdout, 'data');
@@ -189,7 +188,7 @@ test('real disposable Board: opt-in label, atomic claim, renewal, completion and
   const env = { PATH: '/usr/bin', HOME: dir, XDG_CONFIG_HOME: dir };
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0', '--dir', join(dir, 'db'), '--no-inspect', '--no-open'], { env, cwd: dir });
   const closed = once(server, 'close');
-  t.after(async () => { server.kill(); await closed; await rm(dir, { recursive: true, force: true }); });
+  t.onTestFinished(async () => { server.kill(); await closed; await rm(dir, { recursive: true, force: true }); });
   server.stderr.resume();
   let output = '';
   server.stdout.on('data', chunk => { output += chunk; });

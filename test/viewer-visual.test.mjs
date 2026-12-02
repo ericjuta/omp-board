@@ -5,7 +5,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { test } from 'node:test';
+import { test } from '@effect/vitest';
+import { step } from './step.mjs';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright-core';
 
@@ -337,7 +338,6 @@ test('Board viewer visual acceptance bars', { timeout: 55_000 }, async t => {
   // the same binary that launch uses (not the separate headless shell).
   if (!existsSync(chromium.executablePath())) {
     t.skip('Chromium is not installed. Run: npx playwright-core install chromium');
-    return;
   }
   assert.ok(existsSync(asset), 'Viewer bundle is missing. Run: vp run build:viewer');
   const home = await mkdtemp(join(tmpdir(), 'omp-board-visual-'));
@@ -376,8 +376,7 @@ test('Board viewer visual acceptance bars', { timeout: 55_000 }, async t => {
         const page = await context.newPage();
         page.setDefaultTimeout(limit);
         for (const [view, ready] of Object.entries(views)) {
-          t.signal.throwIfAborted();
-          await t.test(`${width}×${height} / ${view}`, () => checkView(page, viewerURL, view, ready, fixture, viewport));
+          await step(`${width}×${height} / ${view}`, () => checkView(page, viewerURL, view, ready, fixture, viewport));
         }
       } finally {
         await context.close();

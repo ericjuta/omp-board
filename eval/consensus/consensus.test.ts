@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
+import { afterAll, beforeAll, test } from '@effect/vitest';
 import { brief, close, faults, grade, launch, lenses, participant, positions, workspace } from './consensus.ts';
 import type { Fault, LedgerEvent, Lens, Verdict, Workspace } from './consensus.ts';
 
@@ -7,8 +7,8 @@ import type { Fault, LedgerEvent, Lens, Verdict, Workspace } from './consensus.t
 // so the goal-ID labels are all that keeps their tasks apart.
 const channel = 'omp/consensus';
 let board: Workspace;
-before(async () => { board = await workspace(); });
-after(() => board.stop());
+beforeAll(async () => { board = await workspace(); });
+afterAll(() => board.stop());
 
 /** Launch one workflow and run its three scripted sessions at once, as separate board identities. */
 async function run(name: string, wrong?: { lens: Lens; fault: Fault }) {

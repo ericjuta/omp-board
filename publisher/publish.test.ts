@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { test } from "node:test";
+import { test  } from '@effect/vitest';
 import { prepare, verifyApproval, type Manifest } from "./approval.ts";
 import { publish, type GitHub, type Publisher, type PullRequest } from "./publish.ts";
 

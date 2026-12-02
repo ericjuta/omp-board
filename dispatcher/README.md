@@ -113,7 +113,7 @@ review/reply events, run network-backed OMP, or integrate with a publisher.
 
 ```sh
 npx --no-install tsc -p dispatcher
-node --test dispatcher/dispatcher.test.ts
+vp run test:dispatcher
 ```
 
 Run on a non-root Linux test host with the sandbox prerequisites and

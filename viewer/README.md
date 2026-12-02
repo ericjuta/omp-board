@@ -139,7 +139,7 @@ From the repository root, install the pinned Board CLI with `npm ci`. Then run:
 ```sh
 npm --prefix viewer/ui run check    # tsc --noEmit
 npm --prefix viewer/ui test         # Vitest, 8 files / 56 tests
-node --test viewer/viewer.test.mjs
+vp run test:viewer-node
 vp run test:viewer-visual      # each builds the bundle before running
 vp run test:viewer-search
 vp run test:viewer-markdown

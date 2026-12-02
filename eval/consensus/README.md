@@ -22,7 +22,7 @@ Tasks are found by their `goal` label, and a post is charged only to a session t
 ## The no-model oracle
 
 ```sh
-node --test eval/consensus/consensus.test.ts
+vp run test:consensus
 ```
 
 `vp run coordination` includes it. It needs Node 22.18 or later and the repo's dependencies, makes no provider call and takes about 20 seconds. Three scripted sessions follow the "Take part" steps of the skill through the plugin's own `runBoard`, each as its own board identity, against a real `vb serve` on a loopback port. The test has three parts:

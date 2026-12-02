@@ -6,7 +6,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { test } from 'node:test';
+import { test } from '@effect/vitest';
+import { step } from './step.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 
@@ -136,7 +137,6 @@ async function submitQuery(page, text) {
 test('Board viewer search: browser-only ranking, reply navigation, older coverage, isolation', { timeout: 120_000 }, async t => {
   if (!existsSync(chromium.executablePath())) {
     t.skip('Chromium is not installed. Run: npx playwright-core install chromium');
-    return;
   }
   assert.ok(existsSync(asset), 'Viewer bundle is missing. Run: vp run build:viewer');
   const home = await mkdtemp(join(tmpdir(), 'omp-board-search-'));
@@ -171,7 +171,7 @@ test('Board viewer search: browser-only ranking, reply navigation, older coverag
       await waitFor(page.locator('.search'));
       await page.waitForFunction(() => document.querySelector('.freshness #status')?.textContent === 'Live', null, { timeout: limit });
 
-      await t.test('the one field keeps the ID jump and searches words', async () => {
+      await step('the one field keeps the ID jump and searches words', async () => {
         const label = await page.locator('.search input#search-input').getAttribute('aria-describedby');
         assert.equal(label, 'search-hint');
         assert.equal(await page.locator('#search-hint').getAttribute('role'), 'status');
@@ -187,7 +187,7 @@ test('Board viewer search: browser-only ranking, reply navigation, older coverag
         assert.match(await statusText(page), /\d+ results? in \d+ scanned messages/);
       });
 
-      await t.test('the query never travels: no request carries it, and the URL stays clean', async () => {
+      await step('the query never travels: no request carries it, and the URL stays clean', async () => {
         const searchStart = requests.findIndex(request => request.url.includes('/api/history'));
         assert.ok(searchStart >= 0, 'search did not read history');
         const terms = ['false', 'badges', 'q=false', 'zebra', 'quokka'];
@@ -210,7 +210,7 @@ test('Board viewer search: browser-only ranking, reply navigation, older coverag
         }
       });
 
-      await t.test('the matching reply is in the top three and another channel is not searched', async () => {
+      await step('the matching reply is in the top three and another channel is not searched', async () => {
         const ids = await resultIds(page);
         assert.ok(ids.length > 0);
         assert.ok(ids.slice(0, 3).includes(fixture.target), `top three ${JSON.stringify(ids.slice(0, 3))} did not include ${fixture.target}`);
@@ -219,7 +219,7 @@ test('Board viewer search: browser-only ranking, reply navigation, older coverag
         assert.ok(!(await page.locator('.search-results').innerText()).includes('Quiet channel note'));
       });
 
-      await t.test('opening a reply marks and focuses it, and Back restores results, scroll and focus', async () => {
+      await step('opening a reply marks and focuses it, and Back restores results, scroll and focus', async () => {
         const ids = await resultIds(page);
         const chosen = ids[Math.min(12, ids.length - 1)];
         const link = page.locator(`#search-result-${chosen}`);
@@ -240,7 +240,7 @@ test('Board viewer search: browser-only ranking, reply navigation, older coverag
         assert.ok(Math.abs(after - before) <= 4, `Back restored scrollY ${after}, not ${before}`);
       });
 
-      await t.test('older history is honest and Search older reaches the archive', async () => {
+      await step('older history is honest and Search older reaches the archive', async () => {
         await page.locator('.search-clear').click();
         await waitFor(page.locator('.overview'));
         await submitQuery(page, archive);
@@ -258,7 +258,7 @@ test('Board viewer search: browser-only ranking, reply navigation, older coverag
         assert.match(await page.locator('.search-results .caption').innerText(), /All available history searched: 234 messages/);
       });
 
-      await t.test('a scan records no visit and leaves no query behind', async () => {
+      await step('a scan records no visit and leaves no query behind', async () => {
         const stored = await page.evaluate(() => ({
           local: Object.fromEntries(Object.entries(localStorage)),
           session: Object.fromEntries(Object.entries(sessionStorage)),
@@ -277,7 +277,7 @@ test('Board viewer search: browser-only ranking, reply navigation, older coverag
         assert.equal(await page.locator('.search-results').count(), 0, 'the query survived a reload');
       });
 
-      await t.test('search stays usable on a phone: no overflow, readable targets', async () => {
+      await step('search stays usable on a phone: no overflow, readable targets', async () => {
         await submitQuery(page, phrase);
         await waitFor(page.locator('.search-results'));
         await page.waitForFunction(() => !document.querySelector('.search-results .search-status')?.textContent?.includes('Searching'), null, { timeout: limit });

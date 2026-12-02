@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { test } from "vitest"
+import { test } from "@effect/vitest"
 import type { Html } from "@effect/ui/html"
 import { markdownDocument, maxMarkdownLength, maxNodes, renderMarkdown } from "./markdown.ts"
 

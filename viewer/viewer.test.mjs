@@ -6,7 +6,7 @@ import { get as httpGet } from 'node:http';
 import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test  } from '@effect/vitest';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -36,7 +36,7 @@ async function generic404(response) {
 
 async function start(t, reader, options) {
   const server = viewerServer(reader, options).listen(0, host);
-  t.after(() => { server.close(); server.closeAllConnections(); });
+  t.onTestFinished(() => { server.close(); server.closeAllConnections(); });
   await once(server, 'listening');
   return `http://${host}:${server.address().port}`;
 }
@@ -133,7 +133,7 @@ for (const [label, port, suffix] of [['default', undefined, ':11443'], ['custom'
     let reads = 0;
     const reader = () => { reads++; return { messages: [], tasks: [] }; };
     const server = viewerServer(reader, { serve, refreshMs: 0 }).listen(socketPath);
-    t.after(async () => {
+    t.onTestFinished(async () => {
       await new Promise(resolve => server.close(resolve));
       await rm(dir, { recursive: true, force: true });
     });
@@ -216,7 +216,7 @@ test('a tagged device is admitted only by the address Serve reports for a named 
   };
   let reads = 0;
   const server = viewerServer(() => { reads++; return { messages: [], tasks: [] }; }, { serve, deviceTags, refreshMs: 0 }).listen(socketPath);
-  t.after(async () => {
+  t.onTestFinished(async () => {
     await new Promise(resolve => server.close(resolve));
     await rm(dir, { recursive: true, force: true });
   });
@@ -281,7 +281,7 @@ test('a failing device lookup denies rather than admits', async t => {
   const server = viewerServer(() => { reads++; return { messages: [], tasks: [] }; }, {
     serve, refreshMs: 0, deviceTags: async () => { throw new Error('tailscale unavailable'); },
   }).listen(socketPath);
-  t.after(async () => {
+  t.onTestFinished(async () => {
     await new Promise(resolve => server.close(resolve));
     await rm(dir, { recursive: true, force: true });
   });
@@ -301,7 +301,7 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   const child = spawn(process.execPath, [vb, 'serve', '--port', '0', '--dir', join(dir, 'db'), '--no-inspect', '--no-open'], { cwd: dir, env });
   const exited = once(child, 'close');
   const stop = async () => { child.kill(); await exited; };
-  t.after(async () => { try { await stop(); } finally { await rm(dir, { recursive: true, force: true }); } });
+  t.onTestFinished(async () => { try { await stop(); } finally { await rm(dir, { recursive: true, force: true }); } });
   let log = '';
   child.stdout.on('data', part => { log += part; });
   child.stderr.on('data', part => { log += part; });
@@ -497,7 +497,7 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
 
 test('entrypoints run when the checkout is reached through a symlink', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'omp-viewer-link-'));
-  t.after(() => rm(dir, { force: true, recursive: true }));
+  t.onTestFinished(() => rm(dir, { force: true, recursive: true }));
   await symlink(fileURLToPath(new URL('.', import.meta.url)), join(dir, 'viewer'));
   // With no configuration each entrypoint must reach its own validation and
   // fail loudly; exiting 0 would mean the main block was skipped.

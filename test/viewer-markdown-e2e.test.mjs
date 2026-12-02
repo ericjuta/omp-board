@@ -8,7 +8,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { test } from 'node:test';
+import { test } from '@effect/vitest';
+import { step } from './step.mjs';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright-core';
 
@@ -248,7 +249,6 @@ async function searchChecks(page, fixture, requests, issues, phase) {
 test('Markdown end-to-end acceptance', { timeout: 120_000 }, async t => {
   if (!existsSync(chromium.executablePath())) {
     t.skip('Chromium is not installed. Run: npx playwright-core install chromium');
-    return;
   }
   assert.ok(existsSync(asset), 'Viewer bundle is missing. Run: vp run build:viewer');
   const home = await mkdtemp(join(tmpdir(), 'omp-board-markdown-'));
@@ -289,7 +289,7 @@ test('Markdown end-to-end acceptance', { timeout: 120_000 }, async t => {
       const page = await context.newPage();
       page.setDefaultTimeout(limit);
       try {
-        await t.test(`${width}×${height} Markdown surfaces`, async () => {
+        await step(`${width}×${height} Markdown surfaces`, async () => {
           const issues = new Set();
           const response = await page.goto(`${viewerURL}?thread=${fixture.root}`);
           assert.ok(response?.ok(), `Viewer page returned HTTP ${response?.status()}`);

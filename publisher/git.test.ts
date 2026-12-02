@@ -4,7 +4,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test, type TestContext } from '@effect/vitest';
 import { pathToFileURL } from "node:url";
 import { prepare, type Manifest } from "./approval.ts";
 import { withScratchGit } from "./git.ts";
@@ -12,7 +12,7 @@ import { publish, type GitHub, type Publisher, type PullRequest } from "./publis
 
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "omp-publisher-test-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const bare = join(dir, "remote.git");
   const work = join(dir, "worker");
   mkdirSync(work);
@@ -59,7 +59,7 @@ test("builds a binary-capable exact tree without checkout or inherited hooks and
   const oldGitDir = process.env.GIT_DIR;
   process.env.GIT_CONFIG_GLOBAL = poisonedConfig;
   process.env.GIT_DIR = join(f.work, ".git");
-  t.after(() => {
+  t.onTestFinished(() => {
     if (oldConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
     else process.env.GIT_CONFIG_GLOBAL = oldConfig;
     if (oldGitDir === undefined) delete process.env.GIT_DIR;

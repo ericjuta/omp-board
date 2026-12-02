@@ -6,7 +6,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { test } from 'node:test';
+import { test } from '@effect/vitest';
+import { step } from './step.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 
@@ -317,7 +318,6 @@ const recordAnimations = () => {
 test('Board viewer polish: fold continuity, Back, motion, polls, contrast, sticky nav', { timeout: 150_000 }, async t => {
   if (!existsSync(chromium.executablePath())) {
     t.skip('Chromium is not installed. Run: npx playwright-core install chromium');
-    return;
   }
   assert.ok(existsSync(asset), 'Viewer bundle is missing. Run: vp run build:viewer');
   const home = await mkdtemp(join(tmpdir(), 'omp-board-polish-'));
@@ -357,7 +357,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
     viewerURL = await viewer.ready;
     browser = await chromium.launch({ channel: 'chromium', headless: true, env, timeout: limit });
 
-    await t.test('folding keeps the same thread and selection, with no overflow', async () => {
+    await step('folding keeps the same thread and selection, with no overflow', async () => {
       const { context, page } = await openPage({ width: 390, height: 844 });
       try {
         await load(page);
@@ -401,7 +401,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
       }
     });
 
-    await t.test('Back restores the list scroll and focus after switching threads in the rail', async () => {
+    await step('Back restores the list scroll and focus after switching threads in the rail', async () => {
       const { context, page } = await openPage({ width: 1365, height: 768 });
       try {
         await load(page);
@@ -444,7 +444,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
       }
     });
 
-    await t.test('a thread opened from search keeps the results rail and Back returns to results', async () => {
+    await step('a thread opened from search keeps the results rail and Back returns to results', async () => {
       const { context, page } = await openPage({ width: 1365, height: 768 });
       try {
         await load(page);
@@ -473,7 +473,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
       }
     });
 
-    await t.test('pointer entry is short and compositor-only; keyboard and reduced motion never animate', async () => {
+    await step('pointer entry is short and compositor-only; keyboard and reduced motion never animate', async () => {
       const { context, page } = await openPage({ width: 1365, height: 768 });
       try {
         await load(page);
@@ -543,7 +543,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
       }
     });
 
-    await t.test('a five-second poll and the lease tick keep the same thread DOM and animate nothing', async () => {
+    await step('a five-second poll and the lease tick keep the same thread DOM and animate nothing', async () => {
       const { context, page } = await openPage({ width: 1365, height: 768 });
       try {
         await load(page);
@@ -573,7 +573,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
       }
     });
 
-    await t.test('translucency is the single sticky nav bar; light and dark keep contrast and layout', async () => {
+    await step('translucency is the single sticky nav bar; light and dark keep contrast and layout', async () => {
       for (const colorScheme of ['light', 'dark']) {
         const { context, page } = await openPage({ width: 755, height: 783 }, { colorScheme });
         try {
@@ -701,7 +701,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
       }
     });
 
-    await t.test('a dependency chain unfolds in place, bounded and without overflow', async () => {
+    await step('a dependency chain unfolds in place, bounded and without overflow', async () => {
       const { top, mid, leaf } = fixture.chain;
       for (const width of [1365, 390]) {
         const { context, page } = await openPage({ width, height: width === 390 ? 844 : 768 });
@@ -738,7 +738,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
       }
     });
 
-    await t.test('320×568 keeps the human gate above the fold with distinct disclosure names', async () => {
+    await step('320×568 keeps the human gate above the fold with distinct disclosure names', async () => {
       const { context, page } = await openPage({ width: 320, height: 568 });
       try {
         await load(page);
@@ -767,7 +767,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
       }
     });
 
-    await t.test('the split workspace opens at the estimated 755px unfolded Fold viewport', async () => {
+    await step('the split workspace opens at the estimated 755px unfolded Fold viewport', async () => {
       // The Pixel 10 Pro Fold is estimated at 755×783 CSS px unfolded, with Chrome bars
       // taking it to about 755×663 on first load, so the split must appear at 750px.
       const { context, page } = await openPage({ width: 749, height: 663 });
@@ -837,7 +837,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
       }
     });
 
-    await t.test('a 444×970 Fold cover screen keeps one column and the gate above the fold', async () => {
+    await step('a 444×970 Fold cover screen keeps one column and the gate above the fold', async () => {
       const { context, page } = await openPage({ width: 444, height: 970 }, { hasTouch: true, isMobile: true });
       try {
         await load(page);
@@ -871,7 +871,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         await context.close();
       }
     });
-    await t.test('a touch cover screen keeps the human gate above the fold with 44px targets', async () => {
+    await step('a touch cover screen keeps the human gate above the fold with 44px targets', async () => {
       const { context, page } = await openPage({ width: 320, height: 568 }, { hasTouch: true, isMobile: true });
       try {
         await load(page);

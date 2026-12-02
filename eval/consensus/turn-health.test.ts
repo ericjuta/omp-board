@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test  } from '@effect/vitest';
 import { turnFailure } from '../board-handoff/runner/turn-health.ts';
 
 test('final toolUse is an infrastructure error, classified at the observed SDK boundary', () => {
