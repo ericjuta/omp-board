@@ -25,7 +25,7 @@ Tasks are found by their `goal` label, and a post is charged only to a session t
 node --test eval/consensus/consensus.test.ts
 ```
 
-`npm run test:coordination` includes it. It needs Node 22.18 or later and the repo's dependencies, makes no provider call and takes about 20 seconds. Three scripted sessions follow the "Take part" steps of the skill through the plugin's own `runBoard`, each as its own board identity, against a real `vb serve` on a loopback port. The test has three parts:
+`vp run coordination` includes it. It needs Node 22.18 or later and the repo's dependencies, makes no provider call and takes about 20 seconds. Three scripted sessions follow the "Take part" steps of the skill through the plugin's own `runBoard`, each as its own board identity, against a real `vb serve` on a loopback port. The test has three parts:
 
 1. **A ratified run.** The seeded positions come back from the goal thread word for word. A review, the draft or a vote cannot be claimed early. The launcher closes the thread only after the grade.
 2. **Four more workflows at once in the same channel**, each with one session that gets one thing wrong:

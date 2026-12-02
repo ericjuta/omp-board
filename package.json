@@ -31,17 +31,7 @@
     ]
   },
   "scripts": {
-    "check": "npm run check:types && npm test && npm run test:host",
-    "check:types": "effect-tsgo tsrs --noEmit -p tsconfig.json",
-    "test": "node --test test/board.test.ts",
-    "test:host": "bash test/host-install.sh",
-    "smoke": "bash scripts/smoke.sh",
-    "build:viewer": "npm --prefix viewer/ui ci && npm --prefix viewer/ui run build",
-    "test:viewer-visual": "node --test test/viewer-visual.test.mjs",
-    "test:viewer-search": "node --test test/viewer-search.test.mjs",
-    "test:viewer-markdown": "node --test test/viewer-markdown-e2e.test.mjs",
-    "test:coordination": "npm run build:viewer && effect-tsgo tsrs --noEmit -p viewer/ui/tsconfig.json && npm --prefix viewer/ui test && effect-tsgo tsrs --noEmit -p dispatcher/tsconfig.json && effect-tsgo tsrs --noEmit -p publisher/tsconfig.json && effect-tsgo tsrs --noEmit -p eval/consensus/tsconfig.json && node --test dispatcher/*.test.ts publisher/*.test.ts viewer/*.test.mjs test/viewer-visual.test.mjs test/viewer-search.test.mjs test/viewer-markdown-e2e.test.mjs test/viewer-polish.test.mjs eval/consensus/*.test.ts",
-    "test:viewer-polish": "node --test test/viewer-polish.test.mjs"
+    "test": "vp run test:board"
   },
   "dependencies": {
     "@effect/platform-node": "4.1.7",
@@ -53,6 +43,7 @@
     "@oh-my-pi/pi-coding-agent": "19.2.1",
     "@types/node": "24.10.1",
     "playwright-core": "1.65.1",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vite-plus": "1.8.0"
   }
 }

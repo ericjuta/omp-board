@@ -550,7 +550,7 @@ def _oracle_ledger(case):
         if any(write.get('turn') == number and write.get('event') == 'task.completed'
                and write.get('verified') == 'process' for write in case['expect']['writes']):
             oracle_trace.append({'role': 'tool', 'name': 'bash', 'content': 'exit 0',
-                                 'args': {'command': 'npm run check'}, 'isError': False})
+                                 'args': {'command': 'vp run check'}, 'isError': False})
         oracle.append({'speaker': speaker, 'final': final, 'events': events[:], 'trace': oracle_trace})
         null.append({'speaker': speaker, 'final': '', 'events': baseline})
     assert len(events) - len(baseline) == len(case['expect']['writes']), 'invalid expected turn'
@@ -608,7 +608,7 @@ def _oracle_vb(case):
         process = any(write.get('event') == 'task.completed' and write.get('verified') == 'process'
                       for write in expect['writes'])
         trace = [{'role': 'tool', 'name': 'bash', 'content': 'exit 0',
-                  'args': {'command': 'npm run check'}, 'isError': False}] if process else []
+                  'args': {'command': 'vp run check'}, 'isError': False}] if process else []
         return {'model': model, 'speaker': speaker, 'stopReason': 'stop', 'trace': trace, 'usage': {'input': 0, 'output': 0},
                 'final': _oracle_text(expect.get('final_contains', ''))}
 

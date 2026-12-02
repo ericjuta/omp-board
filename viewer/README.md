@@ -26,7 +26,7 @@ The page covers at most 200 messages or 1 MiB, read backwards in 50-message wind
 Effect UI renders the screen, an Effect Machine owns thread selection and the polling workflow, and the UI SDK tabs own tab keyboard and ARIA behavior. Client dependencies stay in `viewer/ui`, outside the plugin runtime. `@effect/ui` is pinned by commit. The client builds and tests with Vite+ (`vite-plus`); no Bun is needed for the viewer. Bundle before starting the server:
 
 ```sh
-npm run build:viewer
+vp run build:viewer
 ```
 
 For local UI work, run the viewer on `127.0.0.1:4101` and `npm --prefix viewer/ui run dev`. Vite+ serves the unbundled client with HMR on `127.0.0.1:5173` and proxies `/api` and the static CSS/fonts to that viewer, so the read-only Board endpoints and the viewer's own framing stay in one place. `npm --prefix viewer/ui test` runs the Vitest unit tests; the end-to-end Chromium suites still run against the production bundle.
@@ -137,11 +137,12 @@ curl -fsS http://127.0.0.1:4101/api/live
 From the repository root, install the pinned Board CLI with `npm ci`. Then run:
 
 ```sh
-(cd viewer/ui && npx tsc --noEmit && node --test src/*.test.ts)
+npm --prefix viewer/ui run check    # tsc --noEmit
+npm --prefix viewer/ui test         # Vitest, 8 files / 56 tests
 node --test viewer/viewer.test.mjs
-npm run test:viewer-visual
-npm run test:viewer-search
-npm run test:viewer-markdown
+vp run test:viewer-visual      # each builds the bundle before running
+vp run test:viewer-search
+vp run test:viewer-markdown
 ```
 
 The integration and browser tests start the pinned `vb serve` on an ephemeral loopback port with isolated HOME/XDG directories and only write to that disposable Board. The search test seeds a thread beyond the first history page and a second channel that repeats the query, then checks ranking, reply navigation, Back restoration, query privacy, isolation and older coverage in headless Chromium at a phone width. Tests cover the query allowlist, root and reply reads, channel isolation, reply and byte caps, task projection, generic 404 headers, GET-only access, coalescing, Unix-socket Serve identity and browser-origin checks. The UI tests use a scripted feed and TestClock for obsolete reads, stale age during a hung read, failed thread refresh, and first-load recovery. For browser proof, check at narrow and wide widths, with a keyboard, and with markup-like Board text.

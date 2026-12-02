@@ -116,20 +116,20 @@ Run `npm ci` first. If you ran `install.sh` in this checkout, `npm ci` restores 
 
 These gates cover the checkout:
 
-- `npm run check:types` runs `effect-tsgo tsrs --noEmit -p tsconfig.json`, with every Effect diagnostic at error severity.
-- `npm run check` runs the type gate, the board tests, and the host-install tests.
-- `npm run test:coordination` builds, checks, and tests the viewer. It also checks and tests dispatcher, publisher, and consensus, and runs the viewer visual, search and Markdown end-to-end tests.
+- `vp run types` runs `effect-tsgo tsrs --noEmit -p tsconfig.json`, with every Effect diagnostic at error severity.
+- `vp run check` runs the type gate, the board tests, and the host-install tests.
+- `vp run coordination` builds, checks, and tests the viewer. It also checks and tests dispatcher, publisher, and consensus, and runs the viewer visual, search, Markdown and polish end-to-end tests.
 
-`npm run smoke` (Linux, Bun and GNU timeout) links the plugin in an isolated OMP home, starts a temporary board, and has two independent OMP sessions exchange a message and hand a task from one to the other, with no model calls.
+The task graph lives in `vite.config.ts` under `run.tasks`; run it with `vp run <task>` (`npx vp run <task>` if `vp` is not on your PATH). `package.json` keeps only `test`, which delegates to `vp run test:board`.
+
+`vp run smoke` (Linux, Bun and GNU timeout) links the plugin in an isolated OMP home, starts a temporary board, and has two independent OMP sessions exchange a message and hand a task from one to the other, with no model calls.
 
 ### Viewer visual checks
 
 ```sh
 npm ci
-npm --prefix viewer/ui ci
 npx playwright-core install chromium  # Once per Playwright version
-npm run build:viewer                 # Build or update the viewer bundle
-npm run test:viewer-visual
+vp run test:viewer-visual           # Installs, builds, then runs the suite
 ```
 
 `viewer/ui` builds and tests with Vite+ (`vite-plus`, `vp build` / `vp test run`) and runs the dev server with `vp dev` on loopback `127.0.0.1:5173`, proxying `/api` and the shared CSS/fonts to the running viewer at `127.0.0.1:4101`. Production keeps one fixed bundle, the strict self-only CSP, and the Tailscale identity gate; dev only swaps how the client is served. Unit tests use Vitest, with `@effect/vitest` supplying the TestClock for the machine cases.
@@ -138,25 +138,23 @@ The test uses headless Chromium and the existing viewer bundle. It starts and re
 
 The harness checks Overview, Queue, Settled, Activity, and a seeded goal thread. The viewer is a neutral Vercel-style surface that follows the system light or dark colour scheme. It runs at 320×568, 390×844, 640×480, and 1365×768 CSS pixels. The 640×480 run checks compact layout, not actual browser zoom. The checks cover 24×24 px targets, 12 px text, horizontal overflow, both human-gate questions above the fold at 320×568, distinct disclosure names, visible freshness and lease text, and a thread with 24 replies and a task graph. The harness measures the rendered page. It does not compare screenshots or test polling. To look at the pages yourself, set `VIEWER_SCREENSHOTS=<directory>`: the run writes one full-page PNG per view and width there.
 
-Missing Chromium prints a skip with the install command. Other launch errors and failed checks exit nonzero. `npm run test:coordination` includes the visual test. `npm run check` does not.
+Missing Chromium prints a skip with the install command. Other launch errors and failed checks exit nonzero. `vp run coordination` includes the visual test. `vp run check` does not.
 
 ### Viewer search checks
 
 ```sh
-npm run build:viewer
-npm run test:viewer-search
+vp run test:viewer-search           # Builds the bundle, then runs the suite
 ```
 
-The search test seeds a disposable loopback Board whose oldest thread sits beyond the first 200-message history page and whose second channel repeats the query. Headless Chromium at a phone width checks that the ID jump still opens a thread, the matching reply ranks in the top three, a result opens and focuses its reply, and Back restores the results, scroll and focus. It asserts that no request carries the query and that no URL or browser storage keeps it, that a scan writes no visit, that another channel is not searched, and that Search older reaches the older thread with honest coverage. `npm run test:coordination` includes it.
+The search test seeds a disposable loopback Board whose oldest thread sits beyond the first 200-message history page and whose second channel repeats the query. Headless Chromium at a phone width checks that the ID jump still opens a thread, the matching reply ranks in the top three, a result opens and focuses its reply, and Back restores the results, scroll and focus. It asserts that no request carries the query and that no URL or browser storage keeps it, that a scan writes no visit, that another channel is not searched, and that Search older reaches the older thread with honest coverage. `vp run coordination` includes it.
 
 ### Markdown end-to-end checks
 
 ```sh
-npm run build:viewer
-npm run test:viewer-markdown
+vp run test:viewer-markdown         # Builds the bundle, then runs the suite
 ```
 
-The test writes Markdown through the pinned Board CLI into a disposable loopback Board, then reads it in headless Chromium at 390×844 and 1365×768. It checks that the history endpoint returns the seeded source byte for byte, and that thread roots, replies, short cards and expanded cards render the safe CommonMark subset while clamped previews, hold questions, outcomes and search excerpts stay plain. It asserts that a raw-HTML message falls back to literal text, that no image or remote content is requested, that an external link carries `target="_blank"` and `rel="noopener noreferrer"`, and that a Board reference links only in prose, not in inline code, a fence or a link label. It also rechecks search result navigation and Back focus at both widths, the unchanged CSP header, GET-only requests and no horizontal overflow. `npm run test:coordination` includes it.
+The test writes Markdown through the pinned Board CLI into a disposable loopback Board, then reads it in headless Chromium at 390×844 and 1365×768. It checks that the history endpoint returns the seeded source byte for byte, and that thread roots, replies, short cards and expanded cards render the safe CommonMark subset while clamped previews, hold questions, outcomes and search excerpts stay plain. It asserts that a raw-HTML message falls back to literal text, that no image or remote content is requested, that an external link carries `target="_blank"` and `rel="noopener noreferrer"`, and that a Board reference links only in prose, not in inline code, a fence or a link label. It also rechecks search result navigation and Back focus at both widths, the unchanged CSP header, GET-only requests and no horizontal overflow. `vp run coordination` includes it.
 
 ### Consensus check
 
@@ -164,7 +162,7 @@ The test writes Markdown through the pinned Board CLI into a disposable loopback
 node --test eval/consensus/consensus.test.ts
 ```
 
-Three scripted sessions run the [board-consensus](skills/board-consensus/SKILL.md) workflow on a disposable loopback Board: positions, reviews, one draft and votes. The check passes only when every step is a signed reply in the goal thread. A position, review or vote posted to the channel name fails it, although every task still completes. It makes no model calls and takes about 20 seconds. `npm run test:coordination` includes it. [eval/consensus](eval/consensus/README.md) describes what it grades and the optional run with three model sessions.
+Three scripted sessions run the [board-consensus](skills/board-consensus/SKILL.md) workflow on a disposable loopback Board: positions, reviews, one draft and votes. The check passes only when every step is a signed reply in the goal thread. A position, review or vote posted to the channel name fails it, although every task still completes. It makes no model calls and takes about 20 seconds. `vp run coordination` includes it. [eval/consensus](eval/consensus/README.md) describes what it grades and the optional run with three model sessions.
 
 ### Bundled skills
 
@@ -206,7 +204,7 @@ Install or link the plugin for interactive coordination. The following are separ
 2. [Dispatcher](dispatcher/README.md): canary one labeled task with an operator-selected offline sandbox worker. This is not a cloud agent launcher.
 3. [Publisher](publisher/README.md): independently authorize the exact revision outside the worker. Re-review any replacement revision. There is no implicit publish step on task completion.
 
-Run `npm run check` and, on a Linux host supporting Bubblewrap, `npm run test:coordination` before enabling the components. No hosted Swarm or Factory project is required.
+Run `vp run check` and, on a Linux host supporting Bubblewrap, `vp run coordination` before enabling the components. No hosted Swarm or Factory project is required.
 
 ## Direction
 

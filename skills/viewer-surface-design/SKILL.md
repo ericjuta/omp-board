@@ -106,7 +106,7 @@ Motion clarifies, it never performs. Follow Emil Kowalski's discipline:
 
 ## Inspect and revise privately
 
-Render the actual surface (`VIEWER_SCREENSHOTS=<dir> npm run test:viewer-visual` writes a full-page picture of every view at every width). Inspect first viewport and full page, at minimum 320×568, phone, foldable and desktop widths, plus 200% zoom. Review in this order:
+Render the actual surface (`VIEWER_SCREENSHOTS=<dir> vp run test:viewer-visual` writes a full-page picture of every view at every width). Inspect first viewport and full page, at minimum 320×568, phone, foldable and desktop widths, plus 200% zoom. Review in this order:
 
 1. First read: five seconds — what needs a person, is anything running, is it fresh? If not, the composition failed.
 2. Language: every unfamiliar term (lease, hold, settle, claim) either defined in plain words at first use or self-evident from context.

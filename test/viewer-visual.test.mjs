@@ -339,7 +339,7 @@ test('Board viewer visual acceptance bars', { timeout: 55_000 }, async t => {
     t.skip('Chromium is not installed. Run: npx playwright-core install chromium');
     return;
   }
-  assert.ok(existsSync(asset), 'Viewer bundle is missing. Run: npm run build:viewer');
+  assert.ok(existsSync(asset), 'Viewer bundle is missing. Run: vp run build:viewer');
   const home = await mkdtemp(join(tmpdir(), 'omp-board-visual-'));
   const env = { PATH: dirname(process.execPath), HOME: home, XDG_CONFIG_HOME: join(home, 'config'),
     XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), XDG_STATE_HOME: join(home, 'state'), TMPDIR: home };

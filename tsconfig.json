@@ -195,6 +195,7 @@
   },
   "include": [
     "index.ts",
-    "src/**/*.ts"
+    "src/**/*.ts",
+    "vite.config.ts"
   ]
 }

@@ -16,9 +16,12 @@ jobs:
         with:
           bun-version: '1.4.5'
       - run: npm ci
-      - run: npm run check
-      - run: npm run smoke
+      # The gate commands are one task graph in vite.config.ts (`run.tasks`);
+      # package.json keeps no copies of them. `npx vp` resolves the pinned
+      # vite-plus from node_modules, so no global install is needed.
+      - run: npx vp run check
+      - run: npx vp run smoke
       # The dispatcher tests run a real Bubblewrap sandbox; hosted Ubuntu runners
       # deny unprivileged user namespaces unless this AppArmor restriction is lifted.
       - run: sudo apt-get install -y bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: npm run test:coordination
+      - run: npx vp run coordination
