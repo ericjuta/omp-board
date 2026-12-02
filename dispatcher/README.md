@@ -9,8 +9,9 @@ passes host credentials to a worker. No changes to the Board install are needed.
 
 Use the non-root account that runs `vb serve` on `codex-lb`, with the same
 `XDG_CONFIG_HOME`. Prerequisites: Linux x86-64 or arm64, Node 22.18+ at
-`/usr/bin/node`, util-linux (`flock`, `prlimit`), Bubblewrap with unprivileged
-user namespaces, and a private `/run/user/<uid>` (mode 0700). The launcher
+`/usr/bin/node`, bash at `/usr/bin/bash`, util-linux (`flock`, `prlimit`),
+Bubblewrap with unprivileged user namespaces, and a private `/run/user/<uid>`
+(mode 0700). The launcher
 preflights the sandbox before making any Board writes. If the kernel or host
 policy disallows it, stop; there is no unsandboxed fallback.
 
@@ -87,7 +88,9 @@ There is no polling service or automatic retry. To disable, stop invoking it;
   stdout/stderr are discarded; only fixed supervisor-authored notes go to Board.
 - **Isolation:** fresh network, user, PID and other namespaces; no capabilities
   or nested user namespaces; seccomp blocks socket creation (including Unix
-  and IP sockets) and `io_uring_setup`. No host credential stores, checkout,
+  and IP sockets) and `io_uring_setup`. Descriptors the supervisor holds open
+  are not close-on-exec, so the sandbox wrapper closes every descriptor above
+  the job, stdin and its own output before starting the worker. No host credential stores, checkout,
   socket mounts, or host HOME. The selected executable and system runtime
   directories (`/usr/bin`, `/usr/lib`, optional `/usr/lib64`) are read-only;
   keep them free of secrets and trust their contents. `/tmp` and `/work` are
