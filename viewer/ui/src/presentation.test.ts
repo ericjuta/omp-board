@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { test } from "node:test"
+import { test } from "vitest"
 import {
   cardId, changesSince, disclosureKey, duration, leaseSeconds, leaseWindowElapsed, leaseWindowSeconds, maxChannels, maxRemembered,
   nextLease, nextStep, readVisits, recordVisit, scopeName, visitOf, waitingDetail

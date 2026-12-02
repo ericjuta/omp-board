@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { test } from "node:test"
+import { it } from "@effect/vitest"
 import { Machine } from "@typeonce/effect-machine"
 import { Clock, Deferred, Effect, Layer, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
@@ -16,8 +16,9 @@ const snapshot = (id = "") => Clock.currentTimeMillis.pipe(Effect.map(now => ({
   } } : {})
 } satisfies Snapshot)))
 
-function run<A, E>(read: typeof BoardFeed.Service.read, check: (initial: string) => Effect.Effect<A, E, BoardFeed | TestClock.TestClock | Scope.Scope>, initial = "") {
-  return check(initial).pipe(Effect.scoped, Effect.provide(Layer.merge(Layer.succeed(BoardFeed, { read }), TestClock.layer())), Effect.runPromise)
+// `it.effect` supplies the scope and TestClock, so each case only adds its BoardFeed.
+function run<A, E>(read: typeof BoardFeed.Service.read, check: (initial: string) => Effect.Effect<A, E, BoardFeed | Scope.Scope>, initial = "") {
+  return check(initial).pipe(Effect.provide(Layer.succeed(BoardFeed, { read })))
 }
 const start = (initial: string) => Effect.gen(function*() {
   const viewer = yield* Machine.start(ViewerMachine, target(initial))
@@ -31,11 +32,11 @@ const status = (current: Effect.Effect<FeedState>) => Effect.gen(function*() {
   return freshness(yield* current, yield* Clock.currentTimeMillis)
 })
 
-test("switching threads while a read is pending cancels or ignores the obsolete read", () => {
-  return Effect.gen(function*() {
+it.effect("switching threads while a read is pending cancels or ignores the obsolete read", () =>
+  Effect.gen(function*() {
     const began = yield* Deferred.make<void>()
     const old = yield* Deferred.make<void>()
-    yield* Effect.promise(() => run(({ thread }) => thread === "4"
+    yield* run(({ thread }) => thread === "4"
       ? Effect.andThen(Deferred.succeed(began, undefined), Deferred.await(old)).pipe(Effect.andThen(snapshot(thread)))
       : snapshot(thread), initial => Effect.gen(function*() {
           const { viewer, current, when } = yield* start(initial)
@@ -45,11 +46,10 @@ test("switching threads while a read is pending cancels or ignores the obsolete 
           yield* Deferred.succeed(old, undefined)
           yield* Effect.yieldNow
           assert.equal((yield* current).snapshot?.thread?.root.id, "35")
-        }), "4"))
-  }).pipe(Effect.runPromise)
-})
+        }), "4")
+  }))
 
-test("freshness ticks past 15 seconds during a hung refresh without starting another read", () => {
+it.effect("freshness ticks past 15 seconds during a hung refresh without starting another read", () => {
   let reads = 0
   return run(() => ++reads === 1 ? snapshot() : Effect.never, initial => Effect.gen(function*() {
     const { current, when } = yield* start(initial)
@@ -64,7 +64,7 @@ test("freshness ticks past 15 seconds during a hung refresh without starting ano
   }))
 })
 
-test("a failed thread refresh keeps the last good discussion stale and recovers on a fresh read", () => {
+it.effect("a failed thread refresh keeps the last good discussion stale and recovers on a fresh read", () => {
   let reads = 0
   return run(({ thread }) => ++reads === 2 ? Effect.fail<Problem>("unavailable") : snapshot(thread), initial => Effect.gen(function*() {
     const { current, when } = yield* start(initial)
@@ -82,11 +82,11 @@ test("a failed thread refresh keeps the last good discussion stale and recovers 
   }), "4")
 })
 
-test("first failure stays No data yet through retries, distinguishes 404, and then recovers", () => {
+it.effect("first failure stays No data yet through retries, distinguishes 404, and then recovers", () => {
   let reads = 0
   return Effect.gen(function*() {
     const recover = yield* Deferred.make<void>()
-    yield* Effect.promise(() => run(({ thread }) => ++reads === 1 ? Effect.fail<Problem>("not-found") :
+    yield* run(({ thread }) => ++reads === 1 ? Effect.fail<Problem>("not-found") :
       Deferred.await(recover).pipe(Effect.andThen(snapshot(thread))), initial => Effect.gen(function*() {
         const { current, when } = yield* start(initial)
         yield* when(feed => feed.problem)
@@ -98,6 +98,6 @@ test("first failure stays No data yet through retries, distinguishes 404, and th
         yield* Deferred.succeed(recover, undefined)
         yield* when(feed => feed.snapshot)
         assert.equal(yield* status(current), "Live")
-      }), "9"))
-  }).pipe(Effect.runPromise)
+      }), "9")
+  })
 })

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { test } from "node:test"
+import { test } from "vitest"
 import { historyUrl } from "./history.ts"
 
 test("the history request carries only the channel and cursor, never a query", () => {

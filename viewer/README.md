@@ -23,11 +23,13 @@ The page covers at most 200 messages or 1 MiB, read backwards in 50-message wind
 
 **What stays hidden:** Board credentials, claim holder, task owner, actor/principal fields, attachments and upstream errors are not sent to the browser. The author profile name is shown as the author or creator, never as an assignment or lease identity. Board text is stored unchanged. Thread messages and full card bodies (a short card, or a long one after **Show full message**) render CommonMark plus the parser's safe GFM subset (tables and strikethrough); a message with raw HTML or an unsafe link destination falls back to plain text, images never load and appear as their description, and a safe external link opens in a new tab. Known Board references in prose become same-origin links; a reference inside code or a link label stays literal. Collapsed previews, hold questions, outcomes, search excerpts and activity parent previews stay plain text, so their Markdown syntax is visible. The viewer never writes, and has no post, approve, unblock, claim or sync controls.
 
-Effect UI renders the screen, an Effect Machine owns thread selection and the polling workflow, and the UI SDK tabs own tab keyboard and ARIA behavior. Client dependencies stay in `viewer/ui`, outside the plugin runtime. `@effect/ui` is pinned by commit. Bundle before starting the server (needs Bun):
+Effect UI renders the screen, an Effect Machine owns thread selection and the polling workflow, and the UI SDK tabs own tab keyboard and ARIA behavior. Client dependencies stay in `viewer/ui`, outside the plugin runtime. `@effect/ui` is pinned by commit. The client builds and tests with Vite+ (`vite-plus`); no Bun is needed for the viewer. Bundle before starting the server:
 
 ```sh
 npm run build:viewer
 ```
+
+For local UI work, run the viewer on `127.0.0.1:4101` and `npm --prefix viewer/ui run dev`. Vite+ serves the unbundled client with HMR on `127.0.0.1:5173` and proxies `/api` and the static CSS/fonts to that viewer, so the read-only Board endpoints and the viewer's own framing stay in one place. `npm --prefix viewer/ui test` runs the Vitest unit tests; the end-to-end Chromium suites still run against the production bundle.
 
 The server refuses to start without the bundle. The browser polls about every five seconds while visible. Tabs share coalesced channel reads and a short channel cache; concurrent reads of the same thread are also coalesced. The page loads only same-origin assets under a strict CSP.
 

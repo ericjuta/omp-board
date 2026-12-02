@@ -4,8 +4,9 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "node --test src/*.test.ts",
-    "build": "bun build src/main.ts --outdir ../dist --target browser --minify"
+    "test": "vp test run",
+    "build": "vp build",
+    "dev": "vp dev"
   },
   "dependencies": {
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@22128c6",
@@ -15,7 +16,9 @@
     "effect": "4.1.7"
   },
   "devDependencies": {
+    "@effect/vitest": "4.1.7",
     "@types/node": "24.10.1",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vite-plus": "1.8.0"
   }
 }

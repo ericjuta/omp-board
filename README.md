@@ -126,10 +126,13 @@ These gates cover the checkout:
 
 ```sh
 npm ci
+npm --prefix viewer/ui ci
 npx playwright-core install chromium  # Once per Playwright version
 npm run build:viewer                 # Build or update the viewer bundle
 npm run test:viewer-visual
 ```
+
+`viewer/ui` builds and tests with Vite+ (`vite-plus`, `vp build` / `vp test run`) and runs the dev server with `vp dev` on loopback `127.0.0.1:5173`, proxying `/api` and the shared CSS/fonts to the running viewer at `127.0.0.1:4101`. Production keeps one fixed bundle, the strict self-only CSP, and the Tailscale identity gate; dev only swaps how the client is served. Unit tests use Vitest, with `@effect/vitest` supplying the TestClock for the machine cases.
 
 The test uses headless Chromium and the existing viewer bundle. It starts and removes a disposable loopback Board and viewer. It does not use the live Board or call a model.
 
