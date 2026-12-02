@@ -6,11 +6,17 @@ import { ageSeconds, FeedEvents, FeedState, freshness, sameTarget, ViewerMachine
 import { backTo, baseOf, canonicalThread, currentRoute, digits, href, openDocument, refId, Route, routeEvent, targetForRoute, targetOf, threadHref, viewNames, views } from "./navigation.ts"
 import type { Entry, Snapshot } from "./snapshot.ts"
 import { cardId, changesSince, compareLease, disclosureKey, duration, leaseSeconds, leaseWindowElapsed, leaseWindowSeconds, nextLease, nextStep, scopeName, visitOf, visitStorageKey, waitingDetail } from "./presentation.ts"
+import { agentRail, railRows } from "./agents.ts"
+import { dependencyTree, maxTreeRoot } from "./deptree.ts"
+import type { ChainNode } from "./deptree.ts"
 import type { CardScope } from "./presentation.ts"
 import { captureReadingAnchor, FocusElement, NavigateTo, ReadingAnchor, RecordVisit, RestoreReadingAnchor, RevealDisclosure } from "./viewport.ts"
 import { fetchHistory, SearchDocument } from "./history.ts"
 import { rank } from "./search.ts"
 import { markdownDocument, renderMarkdown } from "./markdown.ts"
+
+/** A built element, as the helpers here return one. */
+type Node<Msg> = Html.Element<Msg, never, any, any, any>
 
 const filters = ["All", "Messages", "Tasks"] as const
 const Filter = Schema.Literals(filters)
@@ -159,11 +165,53 @@ const lease = (h: Html.H<Message>, entry: Entry, now: number, explain = true) =>
       h.span.class("caption").children("Final 15 min elapsed"))
   )
 }
-const needs = (h: Html.H<Message>, ctx: Context, entry: Entry, scope: string) => entry.needs?.length
-  ? h.div.class("needs").children(h.span.children("Needs:"),
-      h.ul.class("details").attr("aria-label", "Dependencies").children(entry.needs.map(need =>
-        h.li.key(need.id).children(idLink(h, ctx, need.id).id(`${scope}-need-${entry.id}-${need.id}`),
-          ` (${need.state ? stateLabel(need.state).toLowerCase() : "state not in view"})`)))) : null
+const needState = (state: string) => state ? stateLabel(state).toLowerCase() : "state not in view"
+/** One dependency row; its own chain is indented under it, and a repeated id ends the branch. */
+function branches(h: Html.H<Message>, ctx: Context, nodes: ReadonlyArray<ChainNode>, scope: string, path: string): Node<Message> {
+  return h.ul.class("dep-branch").attr("aria-label", "Dependency chain").children(nodes.map(node => {
+    const branch = `${path}-${node.id}`
+    return h.li.key(node.id).class(`dep-node${node.cycle || node.deeper ? " stops" : ""}`).children(
+      idLink(h, ctx, node.id).id(`${scope}-need-${branch}`).class("mono dep-id"), " ",
+      h.span.class("dep-state").children(needState(node.state)),
+      node.cycle ? h.span.class("dep-stop").children("already in this chain") : null,
+      node.deeper ? h.span.class("dep-stop").children("more dependencies below") : null,
+      // The row's own remainder names what the width cap dropped from its children list.
+      node.hidden ? h.span.class("dep-more").children(` +${node.hidden} more`) : null,
+      node.children.length ? branches(h, ctx, node.children, scope, branch) : null)
+  }))
+}
+/**
+ * Dependencies as a read-only chain. A flat list keeps the one-line form it
+ * has always had; only a chain with depth, or more rows than the width cap,
+ * earns the tree control. The tree itself is capped by depth and width, and
+ * the rows those caps drop are named rather than silently hidden.
+ */
+function dependency(h: Html.H<Message>, ctx: Context, entry: Entry, scope: string) {
+  if (!entry.needs?.length) return null
+  const key = `tree:${ctx.channel}:${scope}:${entry.id}`
+  const open = ctx.expanded.has(key)
+  // The Board caps a task at 20 dependencies, so the open drawer lists every one of them
+  // rather than dropping ids the collapsed card already showed.
+  const tree = dependencyTree(entry, ctx.entries, open ? { rootBreadth: maxTreeRoot } : undefined)
+  const compact = h.ul.class("details").attr("aria-label", "Dependencies").children(entry.needs.map(need =>
+    h.li.key(need.id).children(idLink(h, ctx, need.id).id(`${scope}-need-${entry.id}-${need.id}`).class("mono"),
+      ` (${needState(need.state)})`)))
+  const deep = tree.nodes.some(node => node.children.length) || entry.needs.length > maxTreeRoot
+  if (!deep && !open) return h.div.class("needs").children(h.span.children("Needs:"), compact)
+  return h.div.class("needs").children(
+    open
+      ? h.div.id(`${scope}-dep-${entry.id}`).class("dep-tree").children(
+          h.p.class("dep-title").children("Blocked by"),
+          branches(h, ctx, tree.nodes, scope, `dep-${entry.id}`),
+          tree.hidden ? h.p.class("dep-more").children(`+${tree.hidden} more dependencies not shown`) : null)
+      : [h.span.children("Needs:"), compact],
+    h.button.id(`${scope}-dep-toggle-${entry.id}`).class("dep-toggle").attr("type", "button")
+      .attr("aria-expanded", String(open)).attr("aria-controls", open ? `${scope}-dep-${entry.id}` : undefined)
+      .attr("aria-label", `${open ? "Hide" : "Show"} dependency tree for #${entry.id} (${scopeName(scope)})`)
+      .on("click", () => Msg.Toggle({ key, button: `${scope}-dep-toggle-${entry.id}` }))
+      .children(open ? "Hide dependency tree" : "Show dependency tree")
+  )
+}
 function question(h: Html.H<Message>, ctx: Context, entry: Entry, scope: string) {
   if (!entry.hold) return null
   const { kind, reason } = entry.hold
@@ -241,7 +289,7 @@ function cards(h: Html.H<Message>, ctx: Context, entries: ReadonlyArray<Entry>, 
         badge(h, ctx, entry), creator(h, entry),
         Number.isFinite(Date.parse(entry.at)) ? h.time.class("caption mono").attr("datetime", entry.at).attr("title", entry.at)
           .children(`Created ${taskDate.format(new Date(entry.at))} · ${ago(ctx.now, entry.at)}`) : null),
-      hint(h, entry), needs(h, ctx, entry, scope), lease(h, entry, ctx.now, false), scope === "overview" ? null : labels(h, entry)
+      hint(h, entry), dependency(h, ctx, entry, scope), lease(h, entry, ctx.now, false), scope === "overview" ? null : labels(h, entry)
     )
   })) : h.p.class("empty").children(empty)
 }
@@ -251,6 +299,51 @@ const cappedScan = (h: Html.H<Message>, snapshot: Snapshot) => snapshot.settledP
   ? h.p.class("caption").children("Only the first 200 tasks were checked. Outcomes from later tasks may be missing.") : null
 const cappedOutcomes = (h: Html.H<Message>, snapshot: Snapshot) => snapshot.settledCapped
   ? h.p.class("caption").children("Showing 10 recent outcomes. More were found.") : null
+
+/**
+ * Who is running and what is in flight, from the one channel's snapshot the page holds.
+ * The Board publishes no lease holder, so a claim is named by its task and author; the
+ * agent list is the authors of the fetched activity, newest first. Both are bounded.
+ */
+function running(h: Html.H<Message>, ctx: Context, snapshot: Snapshot) {
+  const entries = [...new Map([...snapshot.tasks, ...snapshot.settled, ...snapshot.messages].map(entry => [entry.id, entry])).values()]
+  const rail = agentRail(entries, ctx.now)
+  const messageCount = snapshot.messages.length
+  const claim = (row: (typeof rail.claims)[number]) => h.li.key(row.id).class("running-row").children(
+    h.a.attr("data-route", "").attr("href", openHref(ctx, row.id)).id(`running-lease-${row.id}`)
+      .attr("aria-label", `Open leased task #${row.id}: ${row.title}`).children(h.span.class("mono").children(`#${row.id}`), " ", row.title),
+    h.p.class("caption").children(
+      row.author ? `Opened by ${row.author}` : "Author not reported",
+      row.secondsLeft === undefined ? "" : row.secondsLeft === 0 ? " · lease time elapsed" : ` · ${duration(row.secondsLeft)} left`)
+  )
+  const agent = (row: (typeof rail.agents)[number]) => h.li.key(row.name).class("running-row").children(
+    h.p.class("running-name").children(row.name),
+    h.p.class("caption").children(h.time.class("mono").attr("datetime", row.lastAt).attr("title", row.lastAt)
+      .children(absoluteTime.format(new Date(row.lastAt))), ` · ${ago(ctx.now, row.lastAt)}`,
+      ` · ${row.messages} ${row.messages === 1 ? "message" : "messages"}`)
+  )
+  return h.section.class("running").attr("aria-labelledby", "running-heading").children(
+    h.header.class("section-heading").children(
+      h.h3.id("running-heading").children("Running now"),
+      h.p.class("caption").children(`This channel: ${rail.leases} ${rail.leases === 1 ? "lease" : "leases"}, ${rail.active} ${rail.active === 1 ? "person writing" : "people writing"} across the latest ${messageCount} ${messageCount === 1 ? "message" : "messages"}. The Board does not publish lease holders.`,
+        snapshot.openCapped ? " Lease counts cover only the 50 oldest open tasks." : null)
+    ),
+    rail.quiet ? h.p.class("empty").children("Nothing leased and no recent activity in this channel.")
+      : h.div.class("running-columns").children(
+        h.section.class("running-column").attr("aria-label", "Leased work").children(
+          h.h4.children("Leased work"),
+          rail.claims.length ? h.ul.class("running-list").children(rail.claims.map(claim))
+            : h.p.class("empty").children("Nothing leased here."),
+          rail.moreClaims ? h.p.class("caption").children(`Showing ${railRows} of ${rail.leases} leases.`,
+            snapshot.openCapped ? " Lease counts cover only the 50 oldest open tasks; the Queue lists every open task." : " The Queue lists every open task.") : null),
+        h.section.class("running-column").attr("aria-label", "Recent authors").children(
+          h.h4.children("Recent authors"),
+          rail.agents.length ? h.ul.class("running-list").children(rail.agents.map(agent))
+            : h.p.class("empty").children("No messages in the latest activity."),
+          rail.moreAgents ? h.p.class("caption").children(`Showing ${railRows} of ${rail.active} authors. Activity lists every fetched message.`) : null)
+      )
+  )
+}
 
 function overview(h: Html.H<Message>, ctx: Context, snapshot: Snapshot) {
   const groups = Object.fromEntries(openStates.map(state => [state, snapshot.tasks.filter(task => task.state === state)]))
@@ -349,7 +442,7 @@ function activity(h: Html.H<Message>, ctx: Context, snapshot: Snapshot, filter: 
               idLink(h, ctx, parentId).id(`activity-parent-${entry.id}`).attr("aria-label", `Open parent #${parentId}`),
               parent ? ` (preview): ${summary}` : ": Preview unavailable") : null,
             question(h, ctx, entry, "activity"), preview(h, ctx, entry, "activity"), verification(h, entry), outcome(h, ctx, entry, "activity"),
-            needs(h, ctx, entry, "activity"), lease(h, entry, ctx.now, false)
+            dependency(h, ctx, entry, "activity"), lease(h, entry, ctx.now, false)
           ))
       })) : h.p.class("empty").children("No matching activity."))
   )
@@ -375,7 +468,7 @@ function discussion(h: Html.H<Message>, ctx: Context, feed: FeedState, backLabel
       feed.problem ? h.p.class("caption").children(feed.problem === "not-found" ? "Thread not found on refresh. Showing the last successful read." : "Thread refresh failed. Showing the last successful read.") : null),
     thread.root.state ? h.section.class(`card task-state${thread.root.hold ? " gate" : ""}`).children(
       h.h3.children("Task state: ", stateLabel(thread.root.state)), question(h, ctx, thread.root, "thread"),
-      needs(h, ctx, thread.root, "thread"), lease(h, thread.root, ctx.now), verification(h, thread.root), outcome(h, ctx, thread.root, "thread"),
+      dependency(h, ctx, thread.root, "thread"), lease(h, thread.root, ctx.now), verification(h, thread.root), outcome(h, ctx, thread.root, "thread"),
       hint(h, thread.root), creator(h, thread.root)) : null,
     h.div.class("evidence").children(
       thread.partial ? h.p.class("caption").children("Some replies are not shown. The discussion is limited to 200 replies or 512 KiB.") : null,
@@ -591,6 +684,10 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
       : searchActive ? searchResults(h, route, model.search, open)
         : list ?? h.section.class("section-heading").children(h.h2.children(viewNames[route.view]),
           h.p.class("empty").children(shown.problem ? "Waiting for a successful Board read." : "Reading Board…"))
+    // The running rail is a column on a wide surface and a stacked section on a phone.
+    // It reads the same snapshot the view already holds, so it never adds a read; a
+    // thread or a search owns the full width instead.
+    const rail = snapshot && !route.thread && !searchActive ? running(h, ctx, snapshot) : null
     return h.div.class("shell").children(
       h.a.class("skip").attr("href", "#main").children("Skip to main content"),
       h.header.class("masthead").children(
@@ -615,15 +712,25 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
               .attr("aria-current", name === channel ? "true" : "false").children(name))) : null
         )
       ),
-      // Search owns the main region until cleared; a thread opened from it shares the workspace.
-      searchActive ? h.main.id("main").attr("tabindex", "-1").children(content)
-        : Tabs(h).value(route.view).on("valuechange", () => undefined, { preventDefault: true }).children(
-          TabsList(h).attr("aria-label", "Board views").children(views.map(view => Tab(h).key(view).attr("value", view).children(
-            h.a.attr("data-route", "").attr("href", href({ ...baseOf(route), view })).children(viewNames[view])))),
-          h.main.id("main").attr("tabindex", "-1").children(views.map(view => TabsPanel(h).key(view).attr("value", view)
-            .attr("data-list-view", !route.thread && snapshot && view === route.view ? view : undefined)
-            .children(view === route.view ? content : null)))
-        )
+      rail
+        ? h.div.class("page").children(
+            // Search owns the main region until cleared; a thread opened from it shares the workspace.
+            searchActive ? h.main.id("main").attr("tabindex", "-1").children(content)
+              : Tabs(h).value(route.view).on("valuechange", () => undefined, { preventDefault: true }).children(
+                TabsList(h).attr("aria-label", "Board views").children(views.map(view => Tab(h).key(view).attr("value", view).children(
+                  h.a.attr("data-route", "").attr("href", href({ ...baseOf(route), view })).children(viewNames[view])))),
+                h.main.id("main").attr("tabindex", "-1").children(views.map(view => TabsPanel(h).key(view).attr("value", view)
+                  .attr("data-list-view", !route.thread && snapshot && view === route.view ? view : undefined)
+                  .children(view === route.view ? content : null)))
+              ),
+            rail)
+        : searchActive ? h.main.id("main").attr("tabindex", "-1").children(content)
+          : Tabs(h).value(route.view).on("valuechange", () => undefined, { preventDefault: true }).children(
+            TabsList(h).attr("aria-label", "Board views").children(views.map(view => Tab(h).key(view).attr("value", view).children(
+              h.a.attr("data-route", "").attr("href", href({ ...baseOf(route), view })).children(viewNames[view])))),
+            h.main.id("main").attr("tabindex", "-1").children(views.map(view => TabsPanel(h).key(view).attr("value", view)
+              .attr("data-list-view", !route.thread && snapshot && view === route.view ? view : undefined)
+              .children(view === route.view ? content : null))))
     )
   }
 })

@@ -285,12 +285,43 @@ async function checkView(page, viewerURL, view, ready, fixture, viewport) {
   if (view === 'overview') {
     const nextExpiry = await visibleText(page.locator(`#overview-strip-lease-${fixture.ids.leased}`));
     if (!/ends in (?:\d+m )?\d+s$/.test(nextExpiry)) issues.add(`lease: no visible next expiry in Overview (shown: ${JSON.stringify(nextExpiry)})`);
+    // The running rail: leased work and recent authors, bounded, from the same snapshot.
+    if (!(await page.locator('.running').count())) {
+      issues.add('running rail: the overview renders no rail');
+    } else {
+      const leaseRow = await visibleText(page.locator(`#running-lease-${fixture.ids.leased}`));
+      if (!leaseRow.startsWith(`#${fixture.ids.leased} `)) issues.add(`running rail: leased task #${fixture.ids.leased} missing (shown: ${JSON.stringify(leaseRow)})`);
+      const railBox = await page.locator('.running').boundingBox();
+      const mainBox = await page.locator('main#main').boundingBox();
+      if (railBox && mainBox && viewport.width >= 1140 && railBox.x <= mainBox.x + mainBox.width) {
+        issues.add('running rail: the rail column overlaps the main content on a wide surface');
+      }
+      const row = page.locator(`#running-lease-${fixture.ids.leased}`).locator('..');
+      if (!/\d+s left|lease time elapsed/.test(await visibleText(row.locator('.caption')))) issues.add('running rail: the lease row names no time left');
+      const authors = await visibleText(page.locator('.running-name'));
+      if (!authors.split('\n').includes('visual-review')) issues.add(`running rail: recent authors miss visual-review (shown: ${JSON.stringify(authors)})`);
+      const caption = await visibleText(page.locator('.running > .section-heading .caption'));
+      if (!/^This channel: 1 lease,/.test(caption) || !caption.includes('Board does not publish lease holders')) {
+        issues.add(`running rail: the caption miscounts or hides the holder caveat (shown: ${JSON.stringify(caption)})`);
+      }
+      if (!/\d+ (?:message|messages)\b/.test(caption) || caption.includes('1 messages')) {
+        issues.add(`running rail: the caption mispluralises the message count (shown: ${JSON.stringify(caption)})`);
+      }
+      const runningCount = await page.locator('.running').count();
+      if (runningCount !== 1) issues.add(`running rail: expected exactly one .running landmark, found ${runningCount}`);
+    }
     if (viewport.width === 320) await checkGates(page, fixture, issues);
     // The skip link has a target only in its keyboard-focused state.
     await page.keyboard.press('Tab');
     if (await page.locator('.skip:focus').count()) await checkLayout(page, issues, 'skip link focused');
   }
-  if (view === 'thread') await checkThread(page, fixture, issues);
+  if (view === 'thread') {
+    // A thread owns the full width: no rail column is reserved next to it.
+    if (viewport.width >= 1140 && await page.locator('.page').count()) {
+      issues.add('thread view: .page grid reserved a rail column with no rail in it');
+    }
+    await checkThread(page, fixture, issues);
+  }
   if (view !== 'settled') {
     try {
       await checkDisclosure(page, view === 'thread' ? 'goal' : view, fixture.ids.ready, issues);

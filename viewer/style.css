@@ -85,7 +85,7 @@ body {
 ::selection { background: var(--pick); color: var(--text); }
 a { color: var(--link); text-decoration: none; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-variant-ligatures: none; }
-:where(main, .head-tools, ui-tabs-tab) a {
+:where(main, .head-tools, ui-tabs-tab, .running) a {
   display: inline-block;
   min-inline-size: 24px;
   min-block-size: 24px;
@@ -327,6 +327,24 @@ ui-tabs-panel[hidden] { display: none; }
   }
   .pane-list .search-results { border: 0; padding: 0; }
 }
+/* Running now: the main content and the agent-status rail sit side by side on a wide
+   surface; on a phone the rail stacks under it as an ordinary section. */
+.page { display: block; }
+.running { display: grid; gap: .45rem; margin-block-start: clamp(1.15rem, 2.2vw, 1.75rem); border-block-start: 1px solid var(--frame); padding-block-start: .75rem; }
+.running-columns { display: grid; gap: 1.25rem; align-items: start; }
+.running-column { display: grid; gap: .3rem; min-inline-size: 0; }
+.running-column h4 { font-size: var(--small); }
+.running-list { display: grid; }
+.running-row { display: grid; gap: .1rem; min-inline-size: 0; padding: .3rem 0; }
+.running-row + .running-row { border-block-start: 1px solid var(--border-subtle); }
+.running-row a { color: var(--title); font-weight: 600; overflow-wrap: anywhere; }
+.running-row a .mono { color: var(--link); font-weight: 400; }
+.running-name { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+@media (min-width: 71.25rem) {
+  .page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem); gap: clamp(1.15rem, 2.2vw, 1.75rem); align-items: start; }
+  .running { margin-block-start: clamp(.75rem, 1.5vw, 1.25rem); border-block-start: 0; border-inline-start: 1px solid var(--border-subtle); padding: 0; padding-inline-start: clamp(.75rem, 1.5vw, 1.25rem); }
+  .running-columns { grid-template-columns: minmax(0, 1fr); gap: .9rem; }
+}
 /* The rail is narrower than the viewport, so its lanes follow the rail, not the window. */
 @container rail (max-width: 52rem) {
   .lanes { grid-template-columns: minmax(0, 1fr); }
@@ -391,7 +409,42 @@ ui-tabs-panel[hidden] { display: none; }
   .search input, .search button { min-block-size: 44px; }
   .search button { padding-inline: 1rem; }
   .search-actions button { min-block-size: 44px; padding-inline: 1rem; }
-  .thread-nav a, .thread > a, .channels a { display: inline-flex; align-items: center; min-block-size: 44px; }
+  .thread-nav a, .thread > a, .channels a, .running-row a { display: inline-flex; align-items: center; min-block-size: 44px; }
   .primary { display: inline-flex; align-items: center; min-block-size: 44px; }
   .disclosure { min-block-size: 44px; }
 }
+
+/* Dependencies keep their one-line list in flow; only a chained task adds a
+   toggle beside it, and the tree unfolds below without moving other cards. */
+.dep-toggle {
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0;
+  font: inherit;
+  font-size: var(--small);
+  color: var(--link);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.dep-tree {
+  flex-basis: 100%;
+  display: grid;
+  gap: .1rem;
+  padding-block-start: .1rem;
+}
+.dep-title { font-size: var(--small); }
+.dep-branch {
+  display: grid;
+  gap: .1rem;
+  margin-inline-start: .75ch;
+  padding-inline-start: 1.1ch;
+  border-inline-start: 1px solid var(--frame);
+}
+.dep-node { line-height: 1.5; overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .dep-toggle { min-block-size: 44px; padding-block: .6rem; }
+}
+.dep-node.stops { color: var(--muted); }
+.dep-state, .dep-stop, .dep-more { color: var(--muted); font-size: var(--small); }
+.dep-stop { white-space: nowrap; }

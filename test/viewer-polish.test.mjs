@@ -119,7 +119,17 @@ async function seed(boardURL, home) {
   // Enough top-level open tasks to make the overview list scroll at desktop widths.
   const extra = Array.from({ length: 18 }, (_, n) => ({ text: `Queue note ${n + 1}: independent open task for the rail.`, noSync: true }));
   await call('POST', '/tasks/batch', { channel, tasks: extra });
-  return { root, replies, tasks, markdownTask, gateTask, leasedTask, completedTask };
+  // A three-deep dependency chain, for the delegation tree on the overview card.
+  const [chainLeaf] = (await call('POST', '/tasks/batch', { channel, tasks: [
+    { text: 'Leaf: import the legacy rows.', noSync: true },
+  ] })).tasks;
+  const [chainMid] = (await call('POST', '/tasks/batch', { channel, tasks: [
+    { text: 'Mid: reconcile the imported rows.', noSync: true, needs: [chainLeaf.id] },
+  ] })).tasks;
+  const [chainTop] = (await call('POST', '/tasks/batch', { channel, tasks: [
+    { text: 'Top: publish the reconciled totals.', noSync: true, needs: [chainMid.id] },
+  ] })).tasks;
+  return { root, replies, tasks, markdownTask, gateTask, leasedTask, completedTask, chain: { top: chainTop, mid: chainMid, leaf: chainLeaf } };
 }
 
 async function waitFor(locator, state = 'visible') {
@@ -684,6 +694,43 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
           await shoot(phone.page, `thread-390x844-${colorScheme}`, false);
         } finally {
           await phone.context.close();
+        }
+      }
+    });
+
+    await t.test('a dependency chain unfolds in place, bounded and without overflow', async () => {
+      const { top, mid, leaf } = fixture.chain;
+      for (const width of [1365, 390]) {
+        const { context, page } = await openPage({ width, height: width === 390 ? 844 : 768 });
+        try {
+          await load(page);
+          await waitFor(page.locator('.overview'));
+          const card = page.locator(`#overview-card-${top.id}`);
+          await card.scrollIntoViewIfNeeded();
+          const toggle = page.locator(`#overview-dep-toggle-${top.id}`);
+          assert.equal(await toggle.count(), 1, `${width}px: the chained task has no tree control`);
+          assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+          // Collapsed, the card still shows its one-line dependency list.
+          const summary = await card.locator('.needs').innerText();
+          assert.ok(summary.includes(`#${mid.id}`), `${width}px: the collapsed card lost its dependency: ${JSON.stringify(summary)}`);
+          const cards = await page.locator('[data-list-view="overview"] .card').count();
+
+          await toggle.click();
+          await page.waitForFunction(id => document.querySelector(`#overview-card-${id} .dep-branch`), top.id, { timeout: limit });
+          const rows = await page.locator(`#overview-dep-${top.id} .dep-node`).allInnerTexts();
+          assert.equal(rows.length, 2, `${width}px: expected two chain rows, got ${JSON.stringify(rows)}`);
+          assert.ok(rows[0].includes(`#${mid.id}`) && rows[1].includes(`#${leaf.id}`), `${width}px: wrong chain: ${JSON.stringify(rows)}`);
+          assert.equal(await page.locator(`#overview-dep-${top.id} .dep-branch .dep-branch > .dep-node`).count(), 1, `${width}px: the leaf is not indented under the middle task`);
+          assert.equal(await page.locator('[data-list-view="overview"] .card').count(), cards, `${width}px: unfolding changed the card set`);
+          const size = await overflow(page);
+          assert.ok(size.scrollWidth <= size.clientWidth, `${width}px: the tree overflows horizontally (${JSON.stringify(size)})`);
+          await shoot(page, `deptree-${width}`, false);
+
+          await toggle.click();
+          await page.waitForFunction(id => !document.querySelector(`#overview-dep-${id}`), top.id, { timeout: limit });
+          assert.match(await toggle.innerText(), /Show dependency tree/);
+        } finally {
+          await context.close();
         }
       }
     });
