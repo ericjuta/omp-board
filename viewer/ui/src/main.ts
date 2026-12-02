@@ -1,4 +1,5 @@
 import { BrowserHost } from "@effect/ui/html"
+import "./global.css"
 import { Effect, Layer } from "effect"
 import "@ui-sdk/web/tabs"
 import { App } from "./App.ts"

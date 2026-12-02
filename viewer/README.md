@@ -29,7 +29,9 @@ Effect UI renders the screen, an Effect Machine owns thread selection and the po
 vp run build:viewer
 ```
 
-For local UI work, run the viewer on `127.0.0.1:4101` and `npm --prefix viewer/ui run dev`. Vite+ serves the unbundled client with HMR on `127.0.0.1:5173` and proxies `/api` and the static CSS/fonts to that viewer, so the read-only Board endpoints and the viewer's own framing stay in one place. `npm --prefix viewer/ui test` runs the Vitest unit tests; the end-to-end Chromium suites still run against the production bundle.
+For local UI work, run the viewer on `127.0.0.1:4101` and `npm --prefix viewer/ui run dev`. Vite+ serves the unbundled client with HMR on `127.0.0.1:5173` and proxies `/api` and the fonts to that viewer, so the read-only Board endpoints and the viewer's own framing stay in one place. `npm --prefix viewer/ui test` runs the Vitest unit tests; the end-to-end Chromium suites still run against the production bundle.
+
+Component styles live in `viewer/ui/src/styles.ts` as StyleX atoms and are compiled to static CSS at build time; `viewer/ui/src/global.css` keeps only the font faces, the light/dark theme tokens and element-level defaults. The build writes the one stylesheet the shell links, `viewer/dist/style.css`, beside `main.js`, so production still loads a single same-origin stylesheet and needs no `unsafe-inline` in its CSP.
 
 The server refuses to start without the bundle. The browser polls about every five seconds while visible. Tabs share coalesced channel reads and a short channel cache; concurrent reads of the same thread are also coalesced. The page loads only same-origin assets under a strict CSP.
 

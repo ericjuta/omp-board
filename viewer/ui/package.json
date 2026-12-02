@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@22128c6",
+    "@stylexjs/stylex": "0.19.2",
     "@typeonce/effect-machine": "0.47.1",
     "@ui-sdk/core": "0.1.0-beta.17",
     "@ui-sdk/web": "0.1.0-beta.17",
@@ -17,6 +18,7 @@
   },
   "devDependencies": {
     "@effect/vitest": "4.1.7",
+    "@stylexjs/unplugin": "0.19.2",
     "@types/node": "24.10.1",
     "typescript": "5.9.3",
     "vite-plus": "1.8.0"

@@ -1,4 +1,4 @@
-import { Command, Subscription, UiSchema } from "@effect/ui"
+import { Command, Subscription, UiSchema, View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Machine } from "@typeonce/effect-machine"
 import { Effect, Schema, Stream } from "effect"
@@ -14,6 +14,7 @@ import { captureReadingAnchor, FocusElement, NavigateTo, ReadingAnchor, RecordVi
 import { fetchHistory, SearchDocument } from "./history.ts"
 import { rank } from "./search.ts"
 import { markdownDocument, renderMarkdown } from "./markdown.ts"
+import { style } from "./styles.ts"
 
 /** A built element, as the helpers here return one. */
 type Node<Msg> = Html.Element<Msg, never, any, any, any>
@@ -110,8 +111,8 @@ function ago(now: number, at: string) {
   return !Number.isFinite(seconds) ? "Unknown time" : seconds < 60 ? `${seconds}s ago` : seconds < 3600 ? `${Math.floor(seconds / 60)}m ago` :
     seconds < 86400 ? `${Math.floor(seconds / 3600)}h ago` : `${Math.floor(seconds / 86400)}d ago`
 }
-const time = (h: Html.H<Message>, at: string) => Number.isFinite(Date.parse(at))
-  ? h.time.class("mono").attr("datetime", at).attr("title", at).children(absoluteTime.format(new Date(at)))
+const time = (h: Html.H<Message>, at: string, mono = "mono") => Number.isFinite(Date.parse(at))
+  ? h.time.class(style(mono)).attr("datetime", at).attr("title", at).children(absoluteTime.format(new Date(at)))
   : h.span.children("Unknown time")
 
 interface Context {
@@ -132,9 +133,9 @@ const openHref = (ctx: Context, id: string) => {
   return href({ ...ctx.route, thread: root, reply: root === id ? "" : id })
 }
 const openLink = (h: Html.H<Message>, ctx: Context, id: string, label: string) => h.a.attr("data-route", "").attr("href", openHref(ctx, id)).children(label)
-const idLink = (h: Html.H<Message>, ctx: Context, id: string) => openLink(h, ctx, id, `#${id}`).class("mono")
+const idLink = (h: Html.H<Message>, ctx: Context, id: string) => openLink(h, ctx, id, `#${id}`).class(style("mono"))
 const primary = (h: Html.H<Message>, ctx: Context, entry: Entry, scope: string) =>
-  idLink(h, ctx, entry.id).id(`${scope}-link-${entry.id}`).class("mono primary")
+  idLink(h, ctx, entry.id).id(`${scope}-link-${entry.id}`).class(style("mono primary"))
     .attr("aria-label", `Open thread for #${entry.id} in ${scopeName(scope)}`)
 
 // Split only known references. Text from Board is always a child string, never markup, a URL, or a style.
@@ -144,7 +145,7 @@ function linked(h: Html.H<Message>, ctx: Context, text: string) {
   for (const match of text.matchAll(/(?<![\p{L}\p{N}_])#(\d{1,128})(?![\p{L}\p{N}_])/gu)) {
     const id = match[1]!
     if (!ctx.entries.has(id)) continue
-    parts.push(text.slice(from, match.index), openLink(h, ctx, id, match[0]).class("mono").id(`ref-${ctx.refScope}-${match.index}`))
+    parts.push(text.slice(from, match.index), openLink(h, ctx, id, match[0]).class(style("mono")).id(`ref-${ctx.refScope}-${match.index}`))
     from = match.index + match[0].length
   }
   parts.push(text.slice(from))
@@ -155,28 +156,28 @@ const forRefs = (ctx: Context, refScope: string): Context => ({ ...ctx, refScope
 const lease = (h: Html.H<Message>, entry: Entry, now: number, explain = true) => {
   if (entry.state !== "claimed") return null
   const left = leaseSeconds(entry.leaseUntil, now)
-  return h.div.class("lease").children(
-    explain ? h.p.class("caption").children(leaseDefinition) : null,
-    h.p.class("lease-countdown").children(left === undefined ? "No lease end time reported" : left === 0 ? "Lease time elapsed"
-      : ["Time left: ", h.span.class("mono").children(duration(left))]),
-    left === undefined ? null : h.div.class("lease-scale").children(
-      h.progress.attr("max", String(leaseWindowSeconds)).attr("value", String(leaseWindowElapsed(left)))
+  return h.div.class(style("lease")).children(
+    explain ? h.p.class(style("caption")).children(leaseDefinition) : null,
+    h.p.class(style("lease-countdown")).children(left === undefined ? "No lease end time reported" : left === 0 ? "Lease time elapsed"
+      : ["Time left: ", h.span.class(style("mono lease-mono")).children(duration(left))]),
+    left === undefined ? null : h.div.class(style("lease-scale")).children(
+      h.progress.class(style("lease-bar")).attr("max", String(leaseWindowSeconds)).attr("value", String(leaseWindowElapsed(left)))
         .attr("aria-label", "Elapsed time in the final 15 minutes of the lease"),
-      h.span.class("caption").children("Final 15 min elapsed"))
+      h.span.class(style("caption")).children("Final 15 min elapsed"))
   )
 }
 const needState = (state: string) => state ? stateLabel(state).toLowerCase() : "state not in view"
 /** One dependency row; its own chain is indented under it, and a repeated id ends the branch. */
 function branches(h: Html.H<Message>, ctx: Context, nodes: ReadonlyArray<ChainNode>, scope: string, path: string): Node<Message> {
-  return h.ul.class("dep-branch").attr("aria-label", "Dependency chain").children(nodes.map(node => {
+  return h.ul.class(style("dep-branch")).attr("aria-label", "Dependency chain").children(nodes.map(node => {
     const branch = `${path}-${node.id}`
-    return h.li.key(node.id).class(`dep-node${node.cycle || node.deeper ? " stops" : ""}`).children(
-      idLink(h, ctx, node.id).id(`${scope}-need-${branch}`).class("mono dep-id"), " ",
-      h.span.class("dep-state").children(needState(node.state)),
-      node.cycle ? h.span.class("dep-stop").children("already in this chain") : null,
-      node.deeper ? h.span.class("dep-stop").children("more dependencies below") : null,
+    return h.li.key(node.id).class(style(`dep-node${node.cycle || node.deeper ? " stops" : ""}`)).children(
+      idLink(h, ctx, node.id).id(`${scope}-need-${branch}`).class(style("mono dep-id")), " ",
+      h.span.class(style("dep-state")).children(needState(node.state)),
+      node.cycle ? h.span.class(style("dep-stop")).children("already in this chain") : null,
+      node.deeper ? h.span.class(style("dep-stop")).children("more dependencies below") : null,
       // The row's own remainder names what the width cap dropped from its children list.
-      node.hidden ? h.span.class("dep-more").children(` +${node.hidden} more`) : null,
+      node.hidden ? h.span.class(style("dep-more")).children(` +${node.hidden} more`) : null,
       node.children.length ? branches(h, ctx, node.children, scope, branch) : null)
   }))
 }
@@ -193,19 +194,19 @@ function dependency(h: Html.H<Message>, ctx: Context, entry: Entry, scope: strin
   // The Board caps a task at 20 dependencies, so the open drawer lists every one of them
   // rather than dropping ids the collapsed card already showed.
   const tree = dependencyTree(entry, ctx.entries, open ? { rootBreadth: maxTreeRoot } : undefined)
-  const compact = h.ul.class("details").attr("aria-label", "Dependencies").children(entry.needs.map(need =>
-    h.li.key(need.id).children(idLink(h, ctx, need.id).id(`${scope}-need-${entry.id}-${need.id}`).class("mono"),
+  const compact = h.ul.class(style("details")).attr("aria-label", "Dependencies").children(entry.needs.map(need =>
+    h.li.key(need.id).children(idLink(h, ctx, need.id).id(`${scope}-need-${entry.id}-${need.id}`).class(style("mono")),
       ` (${needState(need.state)})`)))
   const deep = tree.nodes.some(node => node.children.length) || entry.needs.length > maxTreeRoot
-  if (!deep && !open) return h.div.class("needs").children(h.span.children("Needs:"), compact)
-  return h.div.class("needs").children(
+  if (!deep && !open) return h.div.class(style("needs")).children(h.span.children("Needs:"), compact)
+  return h.div.class(style("needs")).children(
     open
-      ? h.div.id(`${scope}-dep-${entry.id}`).class("dep-tree").children(
-          h.p.class("dep-title").children("Blocked by"),
+      ? h.div.id(`${scope}-dep-${entry.id}`).class(style("dep-tree")).children(
+          h.p.class(style("dep-title")).children("Blocked by"),
           branches(h, ctx, tree.nodes, scope, `dep-${entry.id}`),
-          tree.hidden ? h.p.class("dep-more").children(`+${tree.hidden} more dependencies not shown`) : null)
+          tree.hidden ? h.p.class(style("dep-more")).children(`+${tree.hidden} more dependencies not shown`) : null)
       : [h.span.children("Needs:"), compact],
-    h.button.id(`${scope}-dep-toggle-${entry.id}`).class("dep-toggle").attr("type", "button")
+    h.button.id(`${scope}-dep-toggle-${entry.id}`).class(style("dep-toggle")).attr("type", "button")
       .attr("aria-expanded", String(open)).attr("aria-controls", open ? `${scope}-dep-${entry.id}` : undefined)
       .attr("aria-label", `${open ? "Hide" : "Show"} dependency tree for #${entry.id} (${scopeName(scope)})`)
       .on("click", () => Msg.Toggle({ key, button: `${scope}-dep-toggle-${entry.id}` }))
@@ -216,27 +217,27 @@ function question(h: Html.H<Message>, ctx: Context, entry: Entry, scope: string)
   if (!entry.hold) return null
   const { kind, reason } = entry.hold
   const label = Object.hasOwn(holdName, kind) ? holdName[kind] : kind ? `Hold: ${kind}` : "On hold"
-  return h.div.class("hold").children(h.p.class("hold-kind").children(label),
-    h.p.class("board-text question").children(linked(h, forRefs(ctx, `${scope}-hold-${entry.id}`), reason || "No question given.")))
+  return h.div.class(style("hold")).children(h.p.class(style("hold-kind")).children(label),
+    h.p.class(style("board-text question", scope === "overview" ? "question-overview" : "")).children(linked(h, forRefs(ctx, `${scope}-hold-${entry.id}`), reason || "No question given.")))
 }
 const verification = (h: Html.H<Message>, entry: Entry) => entry.verification
-  ? h.p.class(`verified ${entry.verification.tier}`).attr("title", `Verified ${entry.verification.at}`)
+  ? h.p.class(style(`verified ${entry.verification.tier}`)).attr("title", `Verified ${entry.verification.at}`)
       .children(`[${entry.verification.tier}: ${entry.verification.how}]`) : null
 const outcome = (h: Html.H<Message>, ctx: Context, entry: Entry, scope: string) => entry.outcome
-  ? h.p.class("board-text outcome").children(linked(h, forRefs(ctx, `${scope}-outcome-${entry.id}`), entry.outcome)) : null
+  ? h.p.class(style("board-text outcome")).children(linked(h, forRefs(ctx, `${scope}-outcome-${entry.id}`), entry.outcome)) : null
 /** New or changed since the previous visit; text, never colour alone. */
 const badge = (h: Html.H<Message>, ctx: Context, entry: Entry) => ctx.delta.fresh.has(entry.id)
-  ? h.span.class("chip new").children("New")
-  : ctx.delta.moved.has(entry.id) ? h.span.class("chip moved").children("Changed") : null
+  ? h.span.class(style("chip new")).children("New")
+  : ctx.delta.moved.has(entry.id) ? h.span.class(style("chip moved")).children("Changed") : null
 /** The move this state calls for, and the session that makes it. */
 const hint = (h: Html.H<Message>, entry: Entry) => {
   const step = nextStep(entry)
-  return step ? h.p.class("next-step").children(step) : null
+  return step ? h.p.class(style("next-step")).children(step) : null
 }
-const creator = (h: Html.H<Message>, entry: Entry) => h.p.class("caption").children(`Created by ${entry.author || "Unknown profile"}`)
+const creator = (h: Html.H<Message>, entry: Entry) => h.p.class(style("caption")).children(`Created by ${entry.author || "Unknown profile"}`)
 const labels = (h: Html.H<Message>, entry: Entry) => entry.labels?.length
-  ? h.div.class("label-list").children(
-      h.ul.class("details").attr("aria-label", "Routing labels").children(entry.labels.map((label, i) => h.li.key(String(i)).children(label))),
+  ? h.div.class(style("label-list")).children(
+      h.ul.class(style("details")).attr("aria-label", "Routing labels").children(entry.labels.map((label, i) => h.li.key(String(i)).children(label))),
       entry.labelsPartial ? h.p.children("Up to 10 labels shown, shortened at 120 characters.") : null) : null
 
 /**
@@ -247,8 +248,8 @@ const labels = (h: Html.H<Message>, entry: Entry) => entry.labels?.length
 const formatted = (h: Html.H<Message>, ctx: Context, entry: Entry, scope: string, kind: string, id: string) => {
   const refs = (value: string) => linked(h, forRefs(ctx, scope), value)
   const document = markdownDocument(entry.text)
-  if (document) return renderMarkdown(h, document, { text: refs }).id(id).class(`board-text markdown ${kind}`)
-  return h.div.id(id).class(`board-text ${kind}`).children(refs(entry.text))
+  if (document) return renderMarkdown(h, document, { text: refs }).id(id).class(style(`board-text markdown ${kind}`))
+  return h.div.id(id).class(style(`board-text ${kind}`)).children(refs(entry.text))
 }
 function preview(h: Html.H<Message>, ctx: Context, entry: Entry, scope: CardScope, kind = "") {
   const id = `${scope}-text-${entry.id}`
@@ -261,44 +262,47 @@ function preview(h: Html.H<Message>, ctx: Context, entry: Entry, scope: CardScop
   // The same task can be open in the list rail and the thread's goal list, so the
   // scope is part of the accessible name; both controls stay distinct to a reader.
   const where = scopeName(scope)
-  const toggle = (domId: string, position: "start" | "end") => h.button.id(domId).class("disclosure").attr("type", "button")
+  const toggle = (domId: string, position: "start" | "end") => h.button.id(domId).class(style("disclosure")).attr("type", "button")
     .attr("aria-expanded", String(expanded)).attr("aria-controls", id)
     .attr("aria-label", expanded ? `Show less of message #${entry.id} (${position} of message, ${where})` : `Show full message #${entry.id} (${where})`)
     .on("click", () => Msg.Toggle({ key, button })).children(label)
-  return h.div.class("preview").children(
+  return h.div.class(style("preview")).children(
     // Both controls return to the leading toggle after collapse.
     long ? toggle(button, "start") : null,
-    clamped ? h.div.id(id).class(`board-text ${kind} clamp`).children(linked(h, forRefs(ctx, id), entry.text))
+    clamped ? h.div.id(id).class(style(`board-text ${kind} clamp`)).children(linked(h, forRefs(ctx, id), entry.text))
       : formatted(h, ctx, entry, id, kind, id),
     long && expanded ? toggle(`${scope}-toggle-end-${entry.id}`, "end") : null
   )
 }
 
-function cards(h: Html.H<Message>, ctx: Context, entries: ReadonlyArray<Entry>, scope: CardScope, empty: string) {
-  return entries.length ? h.ul.class("cards").children(entries.map(entry => {
+/** `frame` is the list the cards sit in: bleeding inside a lane or group, boxed on its own. */
+function cards(h: Html.H<Message>, ctx: Context, entries: ReadonlyArray<Entry>, scope: CardScope, empty: string, frame: "bleed" | "border") {
+  const cards = frame === "bleed" ? "cards cards-bleed" : "cards cards-frame"
+  return entries.length ? h.ul.class(style(cards)).children(entries.map(entry => {
     const selected = ctx.open !== "" && ctx.open === entry.id
     return h.li.key(entry.id).id(cardId(scope, entry.id)).attr("data-reading-card", "")
-      .class(`card${entry.hold ? " gate" : ""}${selected ? " is-selected" : ""}`)
+      .class(style("card", entry.hold ? "gate" : "", selected ? "is-selected" : "",
+        selected && !entry.hold ? "selected-surface" : "", entry.hold && scope === "overview" ? "gate-overview" : ""))
       .attr("aria-current", selected ? "true" : undefined).children(
       question(h, ctx, entry, scope),
       preview(h, ctx, entry, scope, "task-title"),
       verification(h, entry),
       outcome(h, ctx, entry, scope),
-      h.div.class("meta").children(primary(h, ctx, entry, scope), isSettled(entry) ? h.span.children(stateLabel(entry.state)) : null,
+      h.div.class(style("meta")).children(primary(h, ctx, entry, scope), isSettled(entry) ? h.span.children(stateLabel(entry.state)) : null,
         scope !== "overview" && entry.replies ? h.span.children(`${entry.replies} ${entry.replies === 1 ? "reply" : "replies"}`) : null,
         badge(h, ctx, entry), creator(h, entry),
-        Number.isFinite(Date.parse(entry.at)) ? h.time.class("caption mono").attr("datetime", entry.at).attr("title", entry.at)
+        Number.isFinite(Date.parse(entry.at)) ? h.time.class(style("caption mono")).attr("datetime", entry.at).attr("title", entry.at)
           .children(`Created ${taskDate.format(new Date(entry.at))} · ${ago(ctx.now, entry.at)}`) : null),
       hint(h, entry), dependency(h, ctx, entry, scope), lease(h, entry, ctx.now, false), scope === "overview" ? null : labels(h, entry)
     )
-  })) : h.p.class("empty").children(empty)
+  })) : h.p.class(style("empty")).children(empty)
 }
 const cappedOpen = (h: Html.H<Message>, snapshot: Snapshot) => snapshot.openCapped
-  ? h.p.class("caption").children("Open-task counts and lists cover only the 50 oldest open tasks.") : null
+  ? h.p.class(style("caption")).children("Open-task counts and lists cover only the 50 oldest open tasks.") : null
 const cappedScan = (h: Html.H<Message>, snapshot: Snapshot) => snapshot.settledPartial
-  ? h.p.class("caption").children("Only the first 200 tasks were checked. Outcomes from later tasks may be missing.") : null
+  ? h.p.class(style("caption")).children("Only the first 200 tasks were checked. Outcomes from later tasks may be missing.") : null
 const cappedOutcomes = (h: Html.H<Message>, snapshot: Snapshot) => snapshot.settledCapped
-  ? h.p.class("caption").children("Showing 10 recent outcomes. More were found.") : null
+  ? h.p.class(style("caption")).children("Showing 10 recent outcomes. More were found.") : null
 
 /**
  * Who is running and what is in flight, from the one channel's snapshot the page holds.
@@ -309,38 +313,39 @@ function running(h: Html.H<Message>, ctx: Context, snapshot: Snapshot) {
   const entries = [...new Map([...snapshot.tasks, ...snapshot.settled, ...snapshot.messages].map(entry => [entry.id, entry])).values()]
   const rail = agentRail(entries, ctx.now)
   const messageCount = snapshot.messages.length
-  const claim = (row: (typeof rail.claims)[number]) => h.li.key(row.id).class("running-row").children(
+  const claim = (row: (typeof rail.claims)[number]) => h.li.key(row.id).class(style("running-row")).children(
     h.a.attr("data-route", "").attr("href", openHref(ctx, row.id)).id(`running-lease-${row.id}`)
-      .attr("aria-label", `Open leased task #${row.id}: ${row.title}`).children(h.span.class("mono").children(`#${row.id}`), " ", row.title),
-    h.p.class("caption").children(
+      .attr("aria-label", `Open leased task #${row.id}: ${row.title}`).class(style("running-link"))
+      .children(h.span.class(style("mono running-mono")).children(`#${row.id}`), " ", row.title),
+    h.p.class(style("caption")).children(
       row.author ? `Opened by ${row.author}` : "Author not reported",
       row.secondsLeft === undefined ? "" : row.secondsLeft === 0 ? " · lease time elapsed" : ` · ${duration(row.secondsLeft)} left`)
   )
-  const agent = (row: (typeof rail.agents)[number]) => h.li.key(row.name).class("running-row").children(
-    h.p.class("running-name").children(row.name),
-    h.p.class("caption").children(h.time.class("mono").attr("datetime", row.lastAt).attr("title", row.lastAt)
+  const agent = (row: (typeof rail.agents)[number]) => h.li.key(row.name).class(style("running-row")).children(
+    h.p.class(style("running-name")).children(row.name),
+    h.p.class(style("caption")).children(h.time.class(style("mono")).attr("datetime", row.lastAt).attr("title", row.lastAt)
       .children(absoluteTime.format(new Date(row.lastAt))), ` · ${ago(ctx.now, row.lastAt)}`,
       ` · ${row.messages} ${row.messages === 1 ? "message" : "messages"}`)
   )
-  return h.section.class("running").attr("aria-labelledby", "running-heading").children(
-    h.header.class("section-heading").children(
+  return h.section.class(style("running")).attr("aria-labelledby", "running-heading").children(
+    h.header.class(style("section-heading")).children(
       h.h3.id("running-heading").children("Running now"),
-      h.p.class("caption").children(`This channel: ${rail.leases} ${rail.leases === 1 ? "lease" : "leases"}, ${rail.active} ${rail.active === 1 ? "person writing" : "people writing"} across the latest ${messageCount} ${messageCount === 1 ? "message" : "messages"}. The Board does not publish lease holders.`,
+      h.p.class(style("caption")).children(`This channel: ${rail.leases} ${rail.leases === 1 ? "lease" : "leases"}, ${rail.active} ${rail.active === 1 ? "person writing" : "people writing"} across the latest ${messageCount} ${messageCount === 1 ? "message" : "messages"}. The Board does not publish lease holders.`,
         snapshot.openCapped ? " Lease counts cover only the 50 oldest open tasks." : null)
     ),
-    rail.quiet ? h.p.class("empty").children("Nothing leased and no recent activity in this channel.")
-      : h.div.class("running-columns").children(
-        h.section.class("running-column").attr("aria-label", "Leased work").children(
-          h.h4.children("Leased work"),
-          rail.claims.length ? h.ul.class("running-list").children(rail.claims.map(claim))
-            : h.p.class("empty").children("Nothing leased here."),
-          rail.moreClaims ? h.p.class("caption").children(`Showing ${railRows} of ${rail.leases} leases.`,
+    rail.quiet ? h.p.class(style("empty")).children("Nothing leased and no recent activity in this channel.")
+      : h.div.class(style("running-columns")).children(
+        h.section.class(style("running-column")).attr("aria-label", "Leased work").children(
+          h.h4.class(style("running-column-title")).children("Leased work"),
+          rail.claims.length ? h.ul.class(style("running-list")).children(rail.claims.map(claim))
+            : h.p.class(style("empty")).children("Nothing leased here."),
+          rail.moreClaims ? h.p.class(style("caption")).children(`Showing ${railRows} of ${rail.leases} leases.`,
             snapshot.openCapped ? " Lease counts cover only the 50 oldest open tasks; the Queue lists every open task." : " The Queue lists every open task.") : null),
-        h.section.class("running-column").attr("aria-label", "Recent authors").children(
-          h.h4.children("Recent authors"),
-          rail.agents.length ? h.ul.class("running-list").children(rail.agents.map(agent))
-            : h.p.class("empty").children("No messages in the latest activity."),
-          rail.moreAgents ? h.p.class("caption").children(`Showing ${railRows} of ${rail.active} authors. Activity lists every fetched message.`) : null)
+        h.section.class(style("running-column")).attr("aria-label", "Recent authors").children(
+          h.h4.class(style("running-column-title")).children("Recent authors"),
+          rail.agents.length ? h.ul.class(style("running-list")).children(rail.agents.map(agent))
+            : h.p.class(style("empty")).children("No messages in the latest activity."),
+          rail.moreAgents ? h.p.class(style("caption")).children(`Showing ${railRows} of ${rail.active} authors. Activity lists every fetched message.`) : null)
       )
   )
 }
@@ -351,29 +356,33 @@ function overview(h: Html.H<Message>, ctx: Context, snapshot: Snapshot) {
   const failed = settled.filter(task => task.state === "failed").length
   const next = nextLease(groups.claimed!, ctx.now)
   const waiting = waitingDetail(groups.waiting!)
-  const cell = (name: string, area: string, count: number) => h.div.class(`count count-${area}`).children(
-    h.dt.children(name), h.dd.class("count-number").children(String(count)))
-  const lane = (title: string, entries: ReadonlyArray<Entry>, area: string, empty: string) => h.section.class(`lane ${area}`).children(
-    h.header.class("section-heading").children(h.h3.children(title),
+  const cell = (name: string, area: string, count: number) => h.div.class(style(`count count-${area}`)).children(
+    h.dt.class(style("count-cell", "count-dt", area === "holds" ? "count-dt-holds" : "")).children(name),
+    h.dd.class(style("count-cell", "count-number")).children(String(count)))
+  const detail = (area: string, ...children: ReadonlyArray<View.Input<Message, never>>) =>
+    h.dd.class(style("count-cell", "count-detail", `count-detail-${area}`)).children(...children)
+  const lane = (title: string, entries: ReadonlyArray<Entry>, area: string, empty: string) =>
+    h.section.class(style("lane", area, area === "ready" || area === "recent" ? "lane-span-wide" : "lane-span")).children(
+    h.header.class(style("section-heading")).children(h.h3.class(style("lane-title")).children(title),
       area === "recent" ? [cappedOutcomes(h, snapshot), cappedScan(h, snapshot)] : null,
-      area === "leased" && entries.length ? h.p.class("caption").children(leaseDefinition) : null),
-    cards(h, ctx, entries, "overview", empty))
-  return h.section.class("overview").children(
-    h.h2.class("visually-hidden").children("Overview"),
-    h.div.class("count-strip").children(
-      h.dl.class("counts").children(
+      area === "leased" && entries.length ? h.p.class(style("caption")).children(leaseDefinition) : null),
+    cards(h, ctx, entries, "overview", empty, "bleed"))
+  return h.section.class(style("overview")).children(
+    h.h2.class(style("visually-hidden")).children("Overview"),
+    h.div.class(style("count-strip")).children(
+      h.dl.class(style("counts")).children(
         cell("Needs you", "holds", groups.blocked!.length),
-        cell("Leased", "leased", groups.claimed!.length).children(next ? h.dd.class("count-detail").children(
+        cell("Leased", "leased", groups.claimed!.length).children(next ? detail("leased",
           h.a.attr("data-route", "").attr("href", openHref(ctx, next.id)).id(`overview-strip-lease-${next.id}`)
             .attr("aria-label", next.seconds ? `Next lease ends in ${duration(next.seconds)}: #${next.id}` : `Lease time elapsed: #${next.id}`).children(
-            h.span.class("mono").children(`#${next.id}`), " ",
-            next.seconds ? ["ends in ", h.span.class("mono").children(duration(next.seconds))] : "lease elapsed")) : null),
+            h.span.class(style("mono")).children(`#${next.id}`), " ",
+            next.seconds ? ["ends in ", h.span.class(style("mono")).children(duration(next.seconds))] : "lease elapsed")) : null),
         cell("Ready", "ready", groups.ready!.length),
-        cell("Waiting", "waiting", groups.waiting!.length).children(waiting ? h.dd.class("count-detail").children(
+        cell("Waiting", "waiting", groups.waiting!.length).children(waiting ? detail("waiting",
           idLink(h, ctx, waiting.id).id(`overview-strip-waiting-${waiting.id}`), " needs ",
           waiting.needs.map(id => h.span.key(id).children(idLink(h, ctx, id).id(`overview-strip-need-${id}`), " ")),
-          waiting.more ? h.span.class("more-dependencies").children(`+${waiting.more} more`) : null) : null),
-        cell("Settled", "settled", settled.length).children(h.dd.class("count-detail").children(
+          waiting.more ? h.span.class(style("more-dependencies")).children(`+${waiting.more} more`) : null) : null),
+        cell("Settled", "settled", settled.length).children(detail("settled",
           snapshot.settledPartial ? "Partial scan" : snapshot.settledCapped ? "Latest 10 shown" : "Recent",
           snapshot.settledPartial && snapshot.settledCapped ? " · 10 shown" : null,
           failed ? ` · ${failed} failed` : null))
@@ -381,8 +390,8 @@ function overview(h: Html.H<Message>, ctx: Context, snapshot: Snapshot) {
       cappedOpen(h, snapshot)
     ),
     !snapshot.tasks.length && !settled.length && !snapshot.messages.length && !snapshot.settledPartial
-      ? h.p.class("empty").children("No tasks or activity in this channel yet.")
-      : h.div.class("lanes").children(
+      ? h.p.class(style("empty")).children("No tasks or activity in this channel yet.")
+      : h.div.class(style("lanes")).children(
         lane("Needs a person", groups.blocked!, "holds", "Nothing in view needs a person."),
         lane("Leased", groups.claimed!.sort(compareLease), "leased", "No leased tasks."),
         lane("Waiting", groups.waiting!, "waiting", "No tasks waiting on dependencies."),
@@ -397,54 +406,55 @@ function grouped(h: Html.H<Message>, ctx: Context, entries: ReadonlyArray<Entry>
     let group = entries.filter(entry => entry.state === state)
     if (!group.length) return null
     if (state === "claimed") group = group.sort(compareLease)
-    return h.section.key(state).class("group").children(h.header.class("section-heading").children(
-      h.h3.children(`${stateLabel(state)} (${group.length})`),
-      state === "claimed" ? h.p.class("caption").children(leaseDefinition) : null), cards(h, ctx, group, scope, ""))
+    return h.section.key(state).class(style("group")).children(h.header.class(style("section-heading")).children(
+      h.h3.class(style("group-title")).children(`${stateLabel(state)} (${group.length})`),
+      state === "claimed" ? h.p.class(style("caption")).children(leaseDefinition) : null), cards(h, ctx, group, scope, "", "bleed"))
   })
 }
-const queue = (h: Html.H<Message>, ctx: Context, snapshot: Snapshot) => h.section.class("list-view").children(
-  h.header.class("section-heading").children(h.h2.children("Queue"), cappedOpen(h, snapshot)),
-  snapshot.tasks.length ? grouped(h, ctx, snapshot.tasks, "queue", openStates) : h.p.class("empty").children("No open tasks.")
+const queue = (h: Html.H<Message>, ctx: Context, snapshot: Snapshot) => h.section.class(style("list-view")).children(
+  h.header.class(style("section-heading")).children(h.h2.children("Queue"), cappedOpen(h, snapshot)),
+  snapshot.tasks.length ? grouped(h, ctx, snapshot.tasks, "queue", openStates) : h.p.class(style("empty")).children("No open tasks.")
 )
-const settledList = (h: Html.H<Message>, ctx: Context, snapshot: Snapshot) => h.section.class("list-view").children(
-  h.header.class("section-heading").children(h.h2.children("Settled"),
-    h.p.class("caption").children("Recent outcomes for failed, completed or canceled tasks."), cappedOutcomes(h, snapshot), cappedScan(h, snapshot)),
-  cards(h, ctx, orderSettled(snapshot.settled), "settled", "No recent outcomes.")
+const settledList = (h: Html.H<Message>, ctx: Context, snapshot: Snapshot) => h.section.class(style("list-view")).children(
+  h.header.class(style("section-heading")).children(h.h2.children("Settled"),
+    h.p.class(style("caption")).children("Recent outcomes for failed, completed or canceled tasks."), cappedOutcomes(h, snapshot), cappedScan(h, snapshot)),
+  cards(h, ctx, orderSettled(snapshot.settled), "settled", "No recent outcomes.", "border")
 )
 
 function activity(h: Html.H<Message>, ctx: Context, snapshot: Snapshot, filter: typeof Filter.Type) {
   const messages = snapshot.messages.filter(entry => filter === "All" || (filter === "Messages" ? !entry.state : Boolean(entry.state)))
-  return h.section.class("list-view").children(
+  return h.section.class(style("list-view")).children(
     h.h2.children("Activity"),
-    h.fieldset.class("filter").children(h.legend.children("Filter activity"), filters.map(value =>
-      h.label.key(value).children(h.input.attr("type", "radio").attr("name", "activity-filter").prop("checked", filter === value)
+    h.fieldset.class(style("filter")).children(h.legend.class(style("filter-legend")).children("Filter activity"), filters.map(value =>
+      h.label.key(value).class(style("filter-label")).children(h.input.class(style("filter-input")).attr("type", "radio").attr("name", "activity-filter").prop("checked", filter === value)
         .on("change", () => Msg.Filtered({ value })), value))),
-    h.div.class("evidence").children(
-      h.header.class("section-heading").children(
-        h.p.class("caption").children("Filters apply to the latest 50 Board messages and task records, newest first."),
-        filter !== "Messages" ? h.p.class("caption").children("Task records show current state, not a history of claims or outcomes.") : null,
-        messages.some(entry => entry.state === "claimed") ? h.p.class("caption").children(leaseDefinition) : null),
-      messages.length ? h.ul.class("activity").children(messages.map(entry => {
+    h.div.class(style("evidence")).children(
+      h.header.class(style("section-heading")).children(
+        h.p.class(style("caption")).children("Filters apply to the latest 50 Board messages and task records, newest first."),
+        filter !== "Messages" ? h.p.class(style("caption")).children("Task records show current state, not a history of claims or outcomes.") : null,
+        messages.some(entry => entry.state === "claimed") ? h.p.class(style("caption")).children(leaseDefinition) : null),
+      messages.length ? h.ul.class(style("activity")).children(messages.map(entry => {
         const parent = entry.replyTo && ctx.entries.get(entry.replyTo) || ctx.entries.get(entry.rootId)
         const parentId = entry.replyTo && (!parent || parent.id === entry.replyTo) ? entry.replyTo : entry.rootId
         const text = parent?.text.trim().replace(/\s+/g, " ") || "Preview unavailable"
         const summary = text.length > 160 ? `${text.slice(0, 159)}…` : text
         const selected = ctx.open !== "" && ctx.open === entry.id
         return h.li.key(entry.id).id(cardId("activity", entry.id)).attr("data-reading-card", "")
-          .class(`activity-row${entry.hold ? " gate" : ""}${selected ? " is-selected" : ""}`)
+          .class(style("activity-row", entry.hold ? "gate" : "", selected ? "is-selected" : "",
+            selected && !entry.hold ? "selected-surface" : ""))
           .attr("aria-current", selected ? "true" : undefined).children(
-          h.div.class("activity-time").children(time(h, entry.at), h.span.class("caption").children(dateLabel(entry.at))),
-          h.div.class("activity-body").children(
-            h.div.class("meta").children(primary(h, ctx, entry, "activity"),
+          h.div.class(style("activity-time")).children(time(h, entry.at, "mono activity-time-mono"), h.span.class(style("caption")).children(dateLabel(entry.at))),
+          h.div.class(style("activity-body")).children(
+            h.div.class(style("meta")).children(primary(h, ctx, entry, "activity"),
               h.span.children(entry.state ? `Created by ${entry.author || "Unknown profile"}` : entry.author || "Unknown profile"),
               entry.state ? h.span.children(stateLabel(entry.state)) : null, badge(h, ctx, entry)),
-            entry.replyTo ? h.p.class("parent-preview").children("Reply to ",
+            entry.replyTo ? h.p.class(style("parent-preview")).children("Reply to ",
               idLink(h, ctx, parentId).id(`activity-parent-${entry.id}`).attr("aria-label", `Open parent #${parentId}`),
               parent ? ` (preview): ${summary}` : ": Preview unavailable") : null,
             question(h, ctx, entry, "activity"), preview(h, ctx, entry, "activity"), verification(h, entry), outcome(h, ctx, entry, "activity"),
             dependency(h, ctx, entry, "activity"), lease(h, entry, ctx.now, false)
           ))
-      })) : h.p.class("empty").children("No matching activity."))
+      })) : h.p.class(style("empty")).children("No matching activity."))
   )
 }
 
@@ -452,41 +462,42 @@ function discussion(h: Html.H<Message>, ctx: Context, feed: FeedState, backLabel
   const found = feed.snapshot?.thread
   const thread = ctx.route.reply && found?.root.id !== ctx.route.thread ? undefined : found
   const ownId = `thread-${ctx.route.thread}`
-  const back = h.a.attr("data-route", "").attr("data-back", "").attr("href", href(baseOf(ctx.route))).children(backLabel)
-  if (!thread) return h.section.class("thread").children(back, h.h2.id(ownId).attr("tabindex", "-1").children("Thread"),
-    h.p.class("empty").children(feed.problem === "not-found" ? "Thread not found in this channel." : feed.problem ? "Thread unavailable · retrying." : "Loading thread…"))
+  const back = h.a.attr("data-route", "").attr("data-back", "").attr("href", href(baseOf(ctx.route))).class(style("thread-back nav-link")).children(backLabel)
+  if (!thread) return h.section.class(style("thread")).children(back, h.h2.id(ownId).attr("tabindex", "-1").children("Thread"),
+    h.p.class(style("empty")).children(feed.problem === "not-found" ? "Thread not found in this channel." : feed.problem ? "Thread unavailable · retrying." : "Loading thread…"))
   const messages = [thread.root, ...thread.replies]
   const latestId = thread.replies.at(-1)?.id
   const goal = thread.goalTasks
   const open = goal.filter(entry => !isSettled(entry)).length
   const markedId = ctx.route.reply || (ctx.route.thread !== thread.root.id ? ctx.route.thread : "")
-  return h.section.class("thread").attr("data-thread-route", href(ctx.route)).children(
-    h.nav.class("thread-nav").attr("aria-label", "Thread navigation").children(back,
-      h.a.attr("data-jump", "").attr("href", latestId ? `#reply-${latestId}` : `#message-${thread.root.id}`).children(thread.partial ? "Jump to last shown" : "Jump to latest")),
-    h.header.class("section-heading").children(
-      h.h2.id(ownId).attr("tabindex", "-1").children("Thread ", h.span.class("mono").children(`#${thread.root.id}`)),
-      feed.problem ? h.p.class("caption").children(feed.problem === "not-found" ? "Thread not found on refresh. Showing the last successful read." : "Thread refresh failed. Showing the last successful read.") : null),
-    thread.root.state ? h.section.class(`card task-state${thread.root.hold ? " gate" : ""}`).children(
-      h.h3.children("Task state: ", stateLabel(thread.root.state)), question(h, ctx, thread.root, "thread"),
+  return h.section.class(style("thread")).attr("data-thread-route", href(ctx.route)).children(
+    h.nav.class(style("thread-nav")).attr("aria-label", "Thread navigation").children(back,
+      h.a.attr("data-jump", "").attr("href", latestId ? `#reply-${latestId}` : `#message-${thread.root.id}`).class(style("nav-link")).children(thread.partial ? "Jump to last shown" : "Jump to latest")),
+    h.header.class(style("section-heading")).children(
+      h.h2.id(ownId).attr("tabindex", "-1").children("Thread ", h.span.class(style("mono")).children(`#${thread.root.id}`)),
+      feed.problem ? h.p.class(style("caption")).children(feed.problem === "not-found" ? "Thread not found on refresh. Showing the last successful read." : "Thread refresh failed. Showing the last successful read.") : null),
+    thread.root.state ? h.section.class(style("card task-state", thread.root.hold ? "gate" : "")).children(
+      h.h3.class(style("task-state-title", thread.root.hold ? "task-state-gate-title" : "")).children("Task state: ", stateLabel(thread.root.state)), question(h, ctx, thread.root, "thread"),
       dependency(h, ctx, thread.root, "thread"), lease(h, thread.root, ctx.now), verification(h, thread.root), outcome(h, ctx, thread.root, "thread"),
       hint(h, thread.root), creator(h, thread.root)) : null,
-    h.div.class("evidence").children(
-      thread.partial ? h.p.class("caption").children("Some replies are not shown. The discussion is limited to 200 replies or 512 KiB.") : null,
-      h.ol.class("discussion").children(messages.map((entry, i) => {
+    h.div.class(style("evidence")).children(
+      thread.partial ? h.p.class(style("caption")).children("Some replies are not shown. The discussion is limited to 200 replies or 512 KiB.") : null,
+      h.ol.class(style("discussion")).children(messages.map((entry, i) => {
         const date = dateLabel(entry.at)
         const root = i === 0
         const marked = markedId === entry.id
-        return h.li.key(entry.id).id(`${root ? "message" : "reply"}-${entry.id}`).attr("tabindex", "-1").class(marked ? "marked" : "").children(
-          date && (root || date !== dateLabel(messages[i - 1]!.at)) ? h.p.class("date").children(date) : null,
-          h.div.class("meta").children(
-            h.strong.children(entry.author || "Unknown profile"), h.span.class("mono").children(`#${entry.id}`), time(h, entry.at),
-            h.span.class("caption").children(ago(ctx.now, entry.at)), badge(h, ctx, entry), marked ? h.span.class("selected").children("Selected reply") : null),
+        return h.li.key(entry.id).id(`${root ? "message" : "reply"}-${entry.id}`).attr("tabindex", "-1")
+          .class(style("discussion-item", marked ? "marked" : "")).children(
+          date && (root || date !== dateLabel(messages[i - 1]!.at)) ? h.p.class(style("date")).children(date) : null,
+          h.div.class(style("meta")).children(
+            h.strong.class(style("discussion-author")).children(entry.author || "Unknown profile"), h.span.class(style("mono")).children(`#${entry.id}`), time(h, entry.at),
+            h.span.class(style("caption")).children(ago(ctx.now, entry.at)), badge(h, ctx, entry), marked ? h.span.class(style("selected")).children("Selected reply") : null),
           formatted(h, ctx, entry, `thread-message-${entry.id}`, "", `thread-text-${entry.id}`))
       }))),
-    goal.length || feed.snapshot?.settledPartial ? h.section.class("goal").children(h.header.class("section-heading").children(
-      h.h3.children("Tasks for this goal"),
-      h.p.class("caption").children(`${goal.length - open} settled · ${open} open`),
-      feed.snapshot?.settledPartial ? h.p.class("caption").children("The all-task scan covers only the first 200 tasks. Some goal tasks may be missing.") : null),
+    goal.length || feed.snapshot?.settledPartial ? h.section.class(style("goal")).children(h.header.class(style("section-heading")).children(
+      h.h3.class(style("group-title")).children("Tasks for this goal"),
+      h.p.class(style("caption")).children(`${goal.length - open} settled · ${open} open`),
+      feed.snapshot?.settledPartial ? h.p.class(style("caption")).children("The all-task scan covers only the first 200 tasks. Some goal tasks may be missing.") : null),
       grouped(h, ctx, goal, "goal", [...openStates, ...closedStates]))
       : null
   )
@@ -502,7 +513,7 @@ const resultHref = (route: Route, document: SearchDocument) =>
  * what was scanned, and Search older appears only while the server says more
  * remains. Nothing here records a visit or writes a query anywhere.
  */
-function searchResults(h: Html.H<Message>, route: Route, search: SearchState, open: string) {
+function searchResults(h: Html.H<Message>, route: Route, search: SearchState, open: string, rail = false) {
   const hits = rank(search.documents, search.query)
   const shown = hits.slice(0, maxShownResults)
   const loading = search.phase === "loading"
@@ -514,33 +525,33 @@ function searchResults(h: Html.H<Message>, route: Route, search: SearchState, op
     : search.before !== null ? `Older history remains: the ${search.documents.length} newest messages were searched.`
       : search.partial ? `All messages in reach were searched (${search.documents.length}); some older messages may remain.`
         : `All available history searched: ${search.documents.length} messages.`
-  return h.section.class("search-results").attr("aria-label", "Search results").children(
-    h.header.class("section-heading").children(
+  return h.section.class(style("search-results", rail ? "search-results-rail" : "")).attr("aria-label", "Search results").children(
+    h.header.class(style("section-heading")).children(
       h.h2.id("search-results-heading").attr("tabindex", "-1").children("Search results"),
-      h.p.class("search-status").attr("role", "status").attr("aria-live", "polite").children(status),
-      coverage ? h.p.class("caption").children(coverage) : null
+      h.p.class(style("search-status")).attr("role", "status").attr("aria-live", "polite").children(status),
+      coverage ? h.p.class(style("caption")).children(coverage) : null
     ),
-    hits.length ? h.ol.class("results").children(shown.map(hit => {
+    hits.length ? h.ol.class(style("results")).children(shown.map(hit => {
       const document = hit.document
       const inThread = document.thread !== document.id ? ` in thread #${document.thread}` : ""
       const selected = open !== "" && document.id === open
-      return h.li.key(document.id).class(`result${selected ? " is-selected" : ""}`)
+      return h.li.key(document.id).class(style("result", selected ? "is-selected" : "", selected ? "result-selected" : ""))
         .attr("aria-current", selected ? "true" : undefined).children(
-        h.div.class("meta").children(
+        h.div.class(style("meta meta-tight")).children(
           h.a.attr("data-route", "").attr("href", resultHref(route, document)).id(`search-result-${document.id}`)
-            .attr("aria-label", `Open #${document.id}${inThread}: ${document.title || "Untitled"}`).class("result-link").children(
-            h.span.class("mono").children(`#${document.id}`), " ", document.title || "Untitled"),
+            .attr("aria-label", `Open #${document.id}${inThread}: ${document.title || "Untitled"}`).class(style("result-link")).children(
+            h.span.class(style("mono result-mono")).children(`#${document.id}`), " ", document.title || "Untitled"),
           inThread ? h.span.children(inThread) : null
         ),
-        h.p.class("board-text excerpt").children(hit.excerpt.map((segment, i) => segment.hit
-          ? h.mark.key(String(i)).children(segment.text) : segment.text))
+        h.p.class(style("board-text excerpt")).children(hit.excerpt.map((segment, i) => segment.hit
+          ? h.mark.key(String(i)).class(style("excerpt-mark")).children(segment.text) : segment.text))
       )
-    })) : loading || failed ? null : h.p.class("empty").children(search.documents.length ? "No matches in the searched messages." : "No messages were available to search."),
-    hits.length > shown.length ? h.p.class("caption").children(`Showing the top ${shown.length} of ${hits.length} matches.`) : null,
-    h.div.class("search-actions").children(
-      search.before !== null && !failed ? h.button.id("search-older").class("search-older").attr("type", "button").prop("disabled", older)
+    })) : loading || failed ? null : h.p.class(style("empty")).children(search.documents.length ? "No matches in the searched messages." : "No messages were available to search."),
+    hits.length > shown.length ? h.p.class(style("caption")).children(`Showing the top ${shown.length} of ${hits.length} matches.`) : null,
+    h.div.class(style("search-actions")).children(
+      search.before !== null && !failed ? h.button.id("search-older").class(style("search-action search-older")).attr("type", "button").prop("disabled", older)
         .on("click", () => Msg.SearchOlder()).children(older ? "Searching older…" : "Search older") : null,
-      h.button.class("search-clear").attr("type", "button").on("click", () => Msg.SearchCleared()).children("Clear search")
+      h.button.class(style("search-action search-clear")).attr("type", "button").on("click", () => Msg.SearchCleared()).children("Clear search")
     )
   )
 }
@@ -676,59 +687,60 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
     // is display:none below the split breakpoint, so a phone reads one column.
     const content = route.thread
       ? snapshot || searchActive
-        ? h.div.class("workspace").children(
-            h.div.class("pane-list").attr("data-rail", "").children(
-              searchActive ? searchResults(h, route, model.search, open) : list),
-            h.div.class("pane-detail").attr("data-pane", "detail").children(threadPane))
+        ? h.div.class(style("workspace")).children(
+            h.div.class(style("pane-list")).attr("data-rail", "").children(
+              searchActive ? searchResults(h, route, model.search, open, true) : list),
+            h.div.class(style("pane-detail")).attr("data-pane", "detail").children(threadPane))
         : threadPane
       : searchActive ? searchResults(h, route, model.search, open)
-        : list ?? h.section.class("section-heading").children(h.h2.children(viewNames[route.view]),
-          h.p.class("empty").children(shown.problem ? "Waiting for a successful Board read." : "Reading Board…"))
+        : list ?? h.section.class(style("section-heading")).children(h.h2.children(viewNames[route.view]),
+          h.p.class(style("empty")).children(shown.problem ? "Waiting for a successful Board read." : "Reading Board…"))
     // The running rail is a column on a wide surface and a stacked section on a phone.
     // It reads the same snapshot the view already holds, so it never adds a read; a
     // thread or a search owns the full width instead.
     const rail = snapshot && !route.thread && !searchActive ? running(h, ctx, snapshot) : null
-    return h.div.class("shell").children(
-      h.a.class("skip").attr("href", "#main").children("Skip to main content"),
-      h.header.class("masthead").children(
-        h.p.class("surface-id").children("omp-board / read-only"),
-        h.h1.children(channel ? h.span.class("mono").children(channel) : "Board viewer"),
-        h.div.class("head-tools").children(
-          h.form.class("search").attr("role", "search").on("submit", Msg.QuerySubmitted()).children(
-            h.label.class("visually-hidden").attr("for", "search-input").children("Search this channel, or open a Board ID"),
-            h.input.id("search-input").attr("type", "search").attr("name", "q")
+    return h.div.class(style("shell")).children(
+      h.a.class(style("skip")).attr("href", "#main").children("Skip to main content"),
+      h.header.class(style("masthead")).children(
+        h.p.class(style("surface-id")).children("omp-board / read-only"),
+        h.h1.children(channel ? h.span.class(style("mono")).children(channel) : "Board viewer"),
+        h.div.class(style("head-tools")).children(
+          h.form.class(style("search")).attr("role", "search").on("submit", Msg.QuerySubmitted()).children(
+            h.label.class(style("visually-hidden")).attr("for", "search-input").children("Search this channel, or open a Board ID"),
+            h.input.id("search-input").class(style("search-input")).attr("type", "search").attr("name", "q")
               .attr("autocomplete", "off").attr("placeholder", "#ID or words").attr("aria-describedby", "search-hint")
               .value(model.query).on("input", ({ value }) => Msg.QueryTyped({ value })),
-            h.button.class("search-open").attr("type", "submit").children("Search"),
-            h.p.id("search-hint").class("caption").attr("role", "status").children(model.searchHint ?? "")
+            h.button.class(style("search-button search-open")).attr("type", "submit").children("Search"),
+            h.p.id("search-hint").class(style("caption search-hint")).attr("role", "status").children(model.searchHint ?? "")
           ),
-          summary.fresh.size || summary.moved.size ? h.p.class("delta")
+          summary.fresh.size || summary.moved.size ? h.p.class(style("delta"))
             .children(`${summary.fresh.size} new`, summary.moved.size ? ` · ${summary.moved.size} changed` : "", " since your last visit") : null,
-          h.p.class("freshness").children(h.span.id("status").attr("role", "status").attr("aria-live", "polite")
+          h.p.class(style("freshness")).children(h.span.id("status").class(style("status")).attr("role", "status").attr("aria-live", "polite")
             .children(status, readFailed ? snapshot ? " · Refresh failed" : " · Read failed" : null),
             snapshot ? [" · Last read ", time(h, snapshot.checkedAt), ` (${ago(now, snapshot.checkedAt)})`] : null),
-          model.channels.length > 1 ? h.nav.class("channels").attr("aria-label", "Channels").children(model.channels.map((name, i) =>
-            h.a.key(name).attr("data-route", "").attr("href", href({ ...baseOf(route), channel: i === 0 ? "" : name })).class("mono")
+          model.channels.length > 1 ? h.nav.class(style("channels")).attr("aria-label", "Channels").children(model.channels.map((name, i) =>
+            h.a.key(name).attr("data-route", "").attr("href", href({ ...baseOf(route), channel: i === 0 ? "" : name }))
+              .class(style("mono channel-link", name === channel ? "channel-current" : ""))
               .attr("aria-current", name === channel ? "true" : "false").children(name))) : null
         )
       ),
       rail
-        ? h.div.class("page").children(
+        ? h.div.class(style("page")).children(
             // Search owns the main region until cleared; a thread opened from it shares the workspace.
-            searchActive ? h.main.id("main").attr("tabindex", "-1").children(content)
+            searchActive ? h.main.id("main").class(style("main")).attr("tabindex", "-1").children(content)
               : Tabs(h).value(route.view).on("valuechange", () => undefined, { preventDefault: true }).children(
                 TabsList(h).attr("aria-label", "Board views").children(views.map(view => Tab(h).key(view).attr("value", view).children(
-                  h.a.attr("data-route", "").attr("href", href({ ...baseOf(route), view })).children(viewNames[view])))),
-                h.main.id("main").attr("tabindex", "-1").children(views.map(view => TabsPanel(h).key(view).attr("value", view)
+                  h.a.attr("data-route", "").attr("href", href({ ...baseOf(route), view })).class(style("tab-link")).children(viewNames[view])))),
+                h.main.id("main").class(style("main")).attr("tabindex", "-1").children(views.map(view => TabsPanel(h).key(view).attr("value", view)
                   .attr("data-list-view", !route.thread && snapshot && view === route.view ? view : undefined)
                   .children(view === route.view ? content : null)))
               ),
             rail)
-        : searchActive ? h.main.id("main").attr("tabindex", "-1").children(content)
+        : searchActive ? h.main.id("main").class(style("main")).attr("tabindex", "-1").children(content)
           : Tabs(h).value(route.view).on("valuechange", () => undefined, { preventDefault: true }).children(
             TabsList(h).attr("aria-label", "Board views").children(views.map(view => Tab(h).key(view).attr("value", view).children(
-              h.a.attr("data-route", "").attr("href", href({ ...baseOf(route), view })).children(viewNames[view])))),
-            h.main.id("main").attr("tabindex", "-1").children(views.map(view => TabsPanel(h).key(view).attr("value", view)
+              h.a.attr("data-route", "").attr("href", href({ ...baseOf(route), view })).class(style("tab-link")).children(viewNames[view])))),
+            h.main.id("main").class(style("main")).attr("tabindex", "-1").children(views.map(view => TabsPanel(h).key(view).attr("value", view)
               .attr("data-list-view", !route.thread && snapshot && view === route.view ? view : undefined)
               .children(view === route.view ? content : null))))
     )

@@ -101,7 +101,8 @@ test("fenced code keeps references literal and names its language", () => {
   const root = render("```js\nconst id = '#302'\n```", value => [`REF(${value})`])
   const pre = find(root, "pre")
   const code = find(root, "code")
-  assert.equal(pre?.attrs.class, "md-code")
+  // The code block keeps its semantic class and gains the compiled StyleX atoms.
+  assert.match(pre?.attrs.class ?? "", /^md-code(?: |$)/)
   assert.equal(code?.attrs["data-language"], "js")
   assert.deepEqual(code?.children, ["const id = '#302'"])
   assert.doesNotMatch(flatten(root), /REF\(/, "nothing inside a code block is linked")

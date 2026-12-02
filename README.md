@@ -132,7 +132,7 @@ npx playwright-core install chromium  # Once per Playwright version
 vp run test:viewer-visual           # Installs, builds, then runs the suite
 ```
 
-`viewer/ui` builds and tests with Vite+ (`vite-plus`, `vp build` / `vp test run`) and runs the dev server with `vp dev` on loopback `127.0.0.1:5173`, proxying `/api` and the shared CSS/fonts to the running viewer at `127.0.0.1:4101`. Production keeps one fixed bundle, the strict self-only CSP, and the Tailscale identity gate; dev only swaps how the client is served. Unit tests use Vitest, with `@effect/vitest` supplying the TestClock for the machine cases.
+`viewer/ui` builds and tests with Vite+ (`vite-plus`, `vp build` / `vp test run`) and runs the dev server with `vp dev` on loopback `127.0.0.1:5173`, proxying `/api` and the fonts to the running viewer at `127.0.0.1:4101`. Component styles are StyleX atoms compiled at build time into the single served stylesheet (`viewer/dist/style.css`); `viewer/ui/src/global.css` keeps only the font faces, theme tokens and element defaults. Production keeps one fixed bundle, the strict self-only CSP, and the Tailscale identity gate; dev only swaps how the client is served. Unit tests use Vitest, with `@effect/vitest` supplying the TestClock for the machine cases.
 
 The test uses headless Chromium and the existing viewer bundle. It starts and removes a disposable loopback Board and viewer. It does not use the live Board or call a model.
 

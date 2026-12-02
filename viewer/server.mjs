@@ -37,7 +37,7 @@ const assets = new Map(await Promise.all([
   ['/live', 'index.html', 'text/html'],
   ['/live/app.js', 'dist/main.js', 'text/javascript'],
   ...['geist', 'nebula-sans'].map(name => [`/live/${name}.woff2`, `fonts/${name}.woff2`, 'font/woff2']),
-  ['/live/style.css', 'style.css', 'text/css'],
+  ['/live/style.css', 'dist/style.css', 'text/css'],
 ].map(async ([route, file, type]) => [route, [type, await readFile(new URL(file, import.meta.url)).catch(error => {
   // The client is bundled from viewer/ui; a checkout that was never built has no dist/.
   throw new Error(`Viewer asset ${file} is missing (${error.code}). Run: npm run build:viewer`);
