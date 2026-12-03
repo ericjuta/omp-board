@@ -228,6 +228,7 @@ export const styles = stylex.create({
     borderBlockEndStyle: "solid",
     borderBlockEndColor: "transparent",
     marginBlockEnd: -1,
+    "@media (max-width: 26rem)": { paddingInline: ".3rem", fontSize: "var(--small)" },
     "[aria-selected=\"true\"]": { color: "var(--text)", borderBlockEndColor: "var(--text)" },
     ":focus-visible": { outlineWidth: 2, outlineStyle: "solid", outlineColor: "var(--link)", outlineOffset: -3 },
     "@media (hover: hover) and (pointer: fine)": { ":hover": { color: "var(--text)", textDecoration: "none" } },
@@ -668,6 +669,193 @@ export const styles = stylex.create({
   },
   "running-mono": { color: "var(--link)", fontWeight: 400 },
   "running-name": { color: "var(--text)", fontWeight: 600, overflowWrap: "anywhere" },
+  "running-agent-head": {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    gap: ".2rem .75ch"
+  },
+  "presence-badge": {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: ".45ch",
+    fontSize: "var(--small)",
+    color: "var(--muted)",
+    whiteSpace: "nowrap"
+  },
+  "presence-live": { color: "var(--text)", fontWeight: 500 },
+  "presence-dot": {
+    display: "inline-block",
+    inlineSize: 7,
+    blockSize: 7,
+    borderRadius: "50%",
+    flexShrink: 0,
+    backgroundColor: "var(--muted)"
+  },
+  "presence-dot-working": { backgroundColor: "var(--link)" },
+  "presence-dot-done": { backgroundColor: "var(--border-strong)" },
+  "running-model": { fontSize: "var(--small)", color: "var(--muted)", overflowWrap: "anywhere" },
+  "running-note": { fontSize: "var(--small)", color: "var(--muted)", overflowWrap: "anywhere" },
+
+  // ---- read-only stories strip, reader and archive ---------------------------
+  "stories-strip": {
+    display: "grid",
+    gap: ".5rem",
+    paddingBlockEnd: ".25rem"
+  },
+  "stories-head": {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    gap: ".25rem 1ch"
+  },
+  "stories-row": {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 15rem), 1fr))",
+    gap: ".5rem"
+  },
+  "story-trigger": {
+    display: "grid",
+    gap: ".2rem",
+    textAlign: "start",
+    fontFamily: "inherit",
+    fontSize: "var(--fs)",
+    color: "var(--text)",
+    backgroundColor: "var(--desk)",
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: "var(--frame)",
+    borderRadius: "var(--radius)",
+    paddingBlock: ".5rem",
+    paddingInline: ".65rem",
+    minBlockSize: 44,
+    minInlineSize: 0,
+    cursor: "pointer",
+    "@media (hover: hover) and (pointer: fine)": { ":hover": { backgroundColor: "var(--hover)", borderColor: "var(--border-strong)" } },
+    "@media (prefers-reduced-motion: no-preference)": {
+      transitionProperty: "transform, background-color, color, border-color",
+      transitionDuration: "var(--press)",
+      transitionTimingFunction: "var(--ease-out)",
+      ":active": { transform: "scale(.97)" }
+    },
+    "@media (prefers-reduced-motion: reduce)": { transitionProperty: "none", transform: "none" }
+  },
+  "story-title": {
+    display: "flex",
+    alignItems: "center",
+    gap: ".5ch",
+    fontWeight: 600,
+    color: "var(--title)",
+    overflowWrap: "anywhere"
+  },
+  "story-dot": {
+    display: "inline-block",
+    inlineSize: 7,
+    blockSize: 7,
+    borderRadius: "50%",
+    flexShrink: 0,
+    backgroundColor: "var(--link)"
+  },
+  "story-meta": { fontSize: "var(--small)", color: "var(--muted)" },
+  "story-reader": {
+    display: "grid",
+    gap: ".75rem",
+    backgroundColor: "var(--desk)",
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: "var(--border-strong)",
+    borderRadius: "var(--radius)",
+    paddingBlock: ".85rem",
+    paddingInline: "clamp(.75rem, 1.5vw, 1.15rem)",
+    marginBlockEnd: "clamp(.75rem, 1.5vw, 1.25rem)"
+  },
+  "story-progress": {
+    display: "flex",
+    gap: ".3rem"
+  },
+  "story-segment": {
+    flex: "1 1 0",
+    blockSize: 3,
+    borderRadius: 2,
+    backgroundColor: "var(--frame)"
+  },
+  "story-segment-done": { backgroundColor: "var(--text)" },
+  "story-reader-head": {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: ".4rem 1rem"
+  },
+  "story-reader-heading": { display: "grid", gap: ".15rem", minInlineSize: 0 },
+  "story-reader-title": { fontSize: "1.05rem", fontWeight: 600, color: "var(--title)" },
+  "story-reader-body": {
+    borderBlockStartWidth: 1,
+    borderBlockStartStyle: "solid",
+    borderBlockStartColor: "var(--border-subtle)",
+    paddingBlockStart: ".7rem",
+    minInlineSize: 0
+  },
+  "story-reader-foot": {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: ".5rem 1rem",
+    borderBlockStartWidth: 1,
+    borderBlockStartStyle: "solid",
+    borderBlockStartColor: "var(--border-subtle)",
+    paddingBlockStart: ".65rem"
+  },
+  "story-nav": { display: "flex", flexWrap: "wrap", alignItems: "center", gap: ".5rem" },
+  "story-button": {
+    minBlockSize: 28,
+    minInlineSize: 28,
+    paddingBlock: ".2rem",
+    paddingInline: ".7rem",
+    fontFamily: "inherit",
+    fontSize: "var(--small)",
+    color: "var(--text)",
+    backgroundColor: "var(--desk)",
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: "var(--frame)",
+    borderRadius: "var(--radius-small)",
+    cursor: "pointer",
+    ":disabled": { color: "var(--muted)", cursor: "default" },
+    "@media (hover: hover) and (pointer: fine)": { ":hover:not(:disabled)": { backgroundColor: "var(--hover)" } },
+    "@media (pointer: coarse)": { minBlockSize: 44, paddingInline: "1rem" },
+    "@media (prefers-reduced-motion: no-preference)": {
+      transitionProperty: "transform, background-color, color, border-color",
+      transitionDuration: "var(--press)",
+      transitionTimingFunction: "var(--ease-out)",
+      ":active": { transform: "scale(.97)" }
+    },
+    "@media (prefers-reduced-motion: reduce)": { transitionProperty: "none", transform: "none" }
+  },
+  "story-archive": {
+    display: "grid",
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: "var(--frame)",
+    borderRadius: "var(--radius)"
+  },
+  "story-archive-item": {
+    display: "grid",
+    gap: ".35rem",
+    paddingBlock: ".65rem",
+    paddingInline: "var(--pad)",
+    minInlineSize: 0,
+    ":not(:first-child)": {
+      borderBlockStartWidth: 1,
+      borderBlockStartStyle: "solid",
+      borderBlockStartColor: "var(--border-subtle)"
+    }
+  },
+  "story-archive-title": { fontSize: "var(--fs)", fontWeight: 600, color: "var(--title)", overflowWrap: "anywhere" },
+  "story-archive-actions": { display: "flex", flexWrap: "wrap", alignItems: "center", gap: ".5rem 1.25ch" },
 
   // ---- shared selection and press states -------------------------------------
   "is-selected": { boxShadow: "inset 2px 0 0 var(--selected-bar)" },

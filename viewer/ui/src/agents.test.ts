@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "@effect/vitest"
-import { agentRail, railRows } from "./agents.ts"
+import { agentRail, presenceStaleSeconds, railRows } from "./agents.ts"
 import type { Entry } from "./snapshot.ts"
 
 const now = Date.parse("2026-12-02T19:00:00Z")
@@ -67,4 +67,26 @@ test("an empty channel is quiet, and unusable timestamps never become recency", 
   const rail = agentRail([message("21", "ana", 0), { ...message("22", "bob", 0), at: "not a date" }], now)
   assert.deepEqual(rail.agents.map(row => row.name), ["ana"])
   assert.equal(agentRail([task("11", { state: "ready" })], now).quiet, true)
+})
+
+test("presence heartbeats enrich authors with status, model and staleness without revealing lease holders", () => {
+  const rail = agentRail([
+    task("11", { author: "ops", leaseUntil: at(120_000) }),
+    message("21", "ana", -120_000),
+    message("22", "bob", -10_000)
+  ], now, [
+    { author: "ana", status: "working", model: "claude-sonnet-4-5", at: at(-30_000), note: "Running migration tests" },
+    { author: "carol", status: "idle", model: "gpt-5.2-codex", at: at(-20_000) },
+    { author: "dave", status: "working", model: "gemini-2.5-pro", at: at(-(presenceStaleSeconds + 60) * 1000) }
+  ])
+  // Live working session sorts ahead of newer non-working authors; stale working drops below.
+  assert.deepEqual(rail.agents.map(row => [row.name, row.status, row.model, row.stale ?? false, row.messages]), [
+    ["ana", "working", "claude-sonnet-4-5", false, 1],
+    ["bob", undefined, undefined, false, 1],
+    ["carol", "idle", "gpt-5.2-codex", false, 0],
+    ["dave", "working", "gemini-2.5-pro", true, 0]
+  ])
+  assert.equal(rail.agents[0]!.note, "Running migration tests")
+  assert.equal(rail.claims[0]!.author, "ops")
+  assert.equal(rail.quiet, false)
 })
