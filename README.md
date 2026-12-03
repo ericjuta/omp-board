@@ -117,8 +117,8 @@ Run `npm ci` first. If you ran `install.sh` in this checkout, `npm ci` restores 
 These gates cover the checkout:
 
 - `vp run types` runs `effect-tsgo tsrs --noEmit -p tsconfig.json`, with every Effect diagnostic at error severity.
-- `vp run check` runs the type gates (core, and `test/`), the board tests, and the host-install tests.
-- `vp run coordination` builds, checks, and tests the viewer. It also checks and tests dispatcher, publisher, and consensus, and runs the viewer visual, search, Markdown and polish end-to-end tests. Every checkout suite is a Vitest suite (imports from `@effect/vitest`, assertions still `node:assert/strict`), so one runner reports all of them.
+- `vp run check` runs the type gates (core, `viewer/` and `test/`), the board tests, and the host-install tests.
+- `vp run coordination` builds, checks, and tests the viewer (including its Node-run TypeScript server). It also checks and tests dispatcher, publisher, and consensus, and runs the viewer visual, search, Markdown and polish end-to-end tests. Every checkout suite is a Vitest suite (imports from `@effect/vitest`, assertions still `node:assert/strict`), so one runner reports all of them.
 
 The task graph lives in `vite.config.ts` under `run.tasks`; run it with `vp run <task>` (`npx vp run <task>` if `vp` is not on your PATH). `package.json` keeps only `test`, which delegates to `vp run test:board`.
 

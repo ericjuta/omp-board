@@ -15,11 +15,11 @@ export default defineConfig({
   test: {
     include: [
       "test/*.test.ts",
-      "test/*.test.mjs",
+      "test/*.test.ts",
       "dispatcher/*.test.ts",
       "publisher/*.test.ts",
       "eval/consensus/*.test.ts",
-      "viewer/*.test.mjs",
+      "viewer/*.test.ts",
     ],
     // These suites spawn real processes and boards; the default 5s budget is
     // for pure unit tests. Per-test timeouts in the suites still tighten it.
@@ -34,6 +34,9 @@ export default defineConfig({
       // Type gates. Each project keeps its own tsconfig. The root gate also
       // covers this file, so a malformed task graph fails here.
       types: "effect-tsgo tsrs --noEmit -p tsconfig.json",
+      // The viewer server and its integration suite are TypeScript run by Node's
+      // type stripping, so this gate is the only thing that checks them.
+      "types:viewer": "effect-tsgo tsrs --noEmit -p viewer/tsconfig.json",
       "types:ui": "effect-tsgo tsrs --noEmit -p viewer/ui/tsconfig.json",
       "types:dispatcher": "effect-tsgo tsrs --noEmit -p dispatcher/tsconfig.json",
       "types:publisher": "effect-tsgo tsrs --noEmit -p publisher/tsconfig.json",
@@ -100,13 +103,14 @@ export default defineConfig({
       // comes from the dependencies, which vite-plus fails fast on.
       check: {
         command: "echo check: type, board and host-install gates passed",
-        dependsOn: ["types", "types:test", "test:board", "test:host"],
+        dependsOn: ["types", "types:test", "types:viewer", "test:board", "test:host"],
       },
       coordination: {
         command: "echo coordination: viewer, service and consensus gates passed",
         dependsOn: [
           "test:viewer",
           "test:services",
+          "types:viewer",
           "types:dispatcher",
           "types:publisher",
           "types:consensus",

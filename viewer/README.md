@@ -68,7 +68,7 @@ Environment=VIEWER_AUTHORITY=codex-lb.example.ts.net:11443
 Environment=VIEWER_LOGIN=operator@example.com
 # Optional: also admit devices carrying these tags (tagged devices have no login).
 Environment=VIEWER_DEVICE_TAGS=tag:eric-macbook,tag:fold-eric
-ExecStart=/absolute/path/to/node /absolute/path/to/checkout/viewer/serve-socket.mjs
+ExecStart=/absolute/path/to/node /absolute/path/to/checkout/viewer/serve-socket.ts
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
@@ -127,12 +127,14 @@ sudo tailscale serve status
 ## Local development: loopback only
 
 ```sh
-VIEWER_CHANNEL=omp/coordination node viewer/server.mjs
+VIEWER_CHANNEL=omp/coordination node viewer/server.ts
 # From another terminal on the host:
 curl -fsS http://127.0.0.1:4101/api/live
 ```
 
 `VIEWER_PORT` overrides the viewer’s loopback port (default `4101`); `VIEWER_BOARD_PORT` overrides the loopback Board port (default `4100`). Match the running Board service’s `XDG_CONFIG_HOME` if it differs from the account default. This mode listens only on `127.0.0.1` and accepts only the canonical numeric loopback Host and same-origin browser reads. It has no user authentication: any process with access to that listener can read the configured channel. Do not proxy this listener for operator access.
+
+`viewer/server.ts` and `viewer/serve-socket.ts` are TypeScript run directly by Node's type stripping: there is no build step for the server, so the service needs Node 22.18 or newer. Use annotations only (no `enum`, `namespace` or parameter properties) and import types with `import type`.
 
 ## Test locally
 

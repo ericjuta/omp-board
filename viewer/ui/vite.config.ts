@@ -1,7 +1,7 @@
 import stylex from "@stylexjs/unplugin"
 import { defineConfig } from "vite-plus"
 
-// The production page is a single fixed bundle: viewer/server.mjs serves it as
+// The production page is a single fixed bundle: viewer/server.ts serves it as
 // /live/app.js under script-src 'self', so no hashed assets, no HTML entry and no
 // inline runtime. StyleX compiles every component style to the one external
 // stylesheet the shell links (dist/style.css), next to the JS.
