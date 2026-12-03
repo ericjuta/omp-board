@@ -71,7 +71,7 @@ The Git push and GitHub PR API are not one transaction. GitHub accepts branch na
 ## Local verification (no credentials or live GitHub)
 
 ```sh
-npx --no-install tsc -p publisher
+vp run types:publisher
 vp run test:publisher
 ```
 

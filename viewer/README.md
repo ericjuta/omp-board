@@ -139,7 +139,7 @@ curl -fsS http://127.0.0.1:4101/api/live
 From the repository root, install the pinned Board CLI with `npm ci`. Then run:
 
 ```sh
-npm --prefix viewer/ui run check    # tsc --noEmit
+vp run types:ui                     # effect-tsgo tsrs --noEmit
 npm --prefix viewer/ui test         # Vitest, 8 files / 56 tests
 vp run test:viewer-node
 vp run test:viewer-visual      # each builds the bundle before running

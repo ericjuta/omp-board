@@ -121,7 +121,7 @@ review/reply events, run network-backed OMP, or integrate with a publisher.
 ## Tests
 
 ```sh
-npx --no-install tsc -p dispatcher
+vp run types:dispatcher
 vp run test:dispatcher
 ```
 
