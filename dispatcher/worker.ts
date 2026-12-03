@@ -8,10 +8,11 @@ export const runtimeMs = 30_000;
 export const maxTaskBytes = 8192;
 export type Job = { id: string; text: string };
 export type Outcome = 'ok' | 'failed' | 'timeout' | 'stopped';
-// Receives why a launch failed or timed out: its exit status, then the last
-// stderrBytes of sandbox stderr reduced to printable ASCII. A 'preflight' report
-// comes from the sandbox tooling alone; a 'worker' report is untrusted worker
-// output and may quote task text, so it must never reach Board or a shared log.
+// Receives why a launch did not succeed (failed, timed out or was stopped): its
+// exit status, then the last stderrBytes of sandbox stderr reduced to printable
+// ASCII. A 'preflight' report comes from the sandbox tooling alone; a 'worker'
+// report is untrusted worker output and may quote task text, so it may go to the
+// operator's own terminal but never to Board or a shared log.
 export type Diagnose = (source: 'preflight' | 'worker', detail: string) => void;
 const stderrBytes = 2048;
 
@@ -92,7 +93,9 @@ function launch(executable: string, input: string, signal: AbortSignal, deadline
       clearTimeout(timer);
       signal.removeEventListener('abort', abort);
       const result = outcome ?? (code === 0 ? 'ok' : 'failed');
-      if (diagnose && (result === 'failed' || result === 'timeout')) {
+      // A dispatch-level timeout or lost lease arrives through the signal as
+      // 'stopped'; that launch needs its report as much as a failed one.
+      if (diagnose && result !== 'ok') {
         // latin1 maps one byte to one character, so the printable-ASCII filter
         // leaves no terminal escape and no split multi-byte sequence behind.
         const text = tail.toString('latin1').replace(/[^\x20-\x7e\n]/g, '?');

@@ -86,11 +86,12 @@ There is no polling service or automatic retry. To disable, stop invoking it;
   shell code or authority. Board data cannot select the executable, arguments,
   mounts, or environment. Exit 0 completes; any other outcome fails the task.
   stdout is discarded. The supervisor keeps the last 2 KiB of stderr in memory,
-  reduced to printable ASCII, for a failed or timed-out launch. `dispatcher/run`
-  prints that only for the sandbox preflight, which runs no worker code, so a
-  host that cannot sandbox says why. Worker stderr goes only to a caller that
-  passes `prepareWorker` a diagnostics hook (the tests do); treat it as
-  untrusted. None of it reaches Board: only fixed supervisor-authored notes do.
+  reduced to printable ASCII, for a launch that fails, times out or is stopped.
+  `dispatcher/run` prints that tail with the exit status on its own stderr,
+  labelled `Sandbox preflight:` or `Offline worker:`, so the operator sees why.
+  Worker stderr is untrusted and may quote task text: keep the dispatcher's
+  stderr out of shared logs. None of it reaches Board: only fixed
+  supervisor-authored notes do.
 - **Isolation:** fresh network, user, PID and other namespaces; no capabilities
   or nested user namespaces; seccomp blocks socket creation (including Unix
   and IP sockets) and `io_uring_setup`. Descriptors the supervisor holds open

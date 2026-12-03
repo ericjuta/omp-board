@@ -17,10 +17,12 @@ async function main() {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   try {
-    // The preflight runs /usr/bin/true, so its report is sandbox tooling output
-    // and names why the host cannot sandbox. Worker reports stay unprinted.
+    // Both reports go to this invocation's stderr and nowhere else, so the
+    // operator sees why a launch did not succeed. A worker report is untrusted
+    // and may quote task text; the launcher already bounds it and reduces it to
+    // printable ASCII.
     const run = await prepareWorker(worker, shutdown.signal, (source, detail) => {
-      if (source === 'preflight') console.error(`Sandbox preflight: ${detail}`);
+      console.error(`${source === 'preflight' ? 'Sandbox preflight' : 'Offline worker'}: ${detail}`);
     });
     const xdg = process.env.XDG_CONFIG_HOME;
     const config = xdg && isAbsolute(xdg) ? xdg : join(homedir(), '.config');
@@ -36,7 +38,8 @@ async function main() {
   }
 }
 
-// Never print Board bodies, task text, worker output, or arbitrary exception strings.
+// Never print Board bodies, task text, or arbitrary exception strings. The only
+// worker output printed is the bounded stderr tail reported above.
 main().catch(() => {
   console.error('Dispatcher stopped: check invocation, sandbox prerequisites, and local Board access. Read the task state before retrying.');
   process.exitCode = 1;

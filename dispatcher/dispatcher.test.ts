@@ -190,7 +190,7 @@ test('real sandbox: a failed worker reports a bounded, printable stderr tail', {
   // 5,000 filler bytes, then 21 bytes holding a terminal escape and a two-byte character.
   await writeFile(path, `#!/bin/sh
 IFS= read -r job
-case "$job" in *quiet*) exit 0 ;; esac
+case "$job" in *quiet*) exit 0 ;; *slow*) echo started >&2; exec sleep 20 ;; esac
 head -c 5000 /dev/zero | tr '\\0' x >&2
 printf '\\033[31mcaf\\303\\251 last-line\\n' >&2
 exit 3
@@ -201,6 +201,12 @@ exit 3
   assert.deepEqual(reports, []);
   assert.equal(await run({ id: '42', text: 'loud' }, signal()), 'failed');
   assert.deepEqual(reports, [['worker', 'exit 3\n' + 'x'.repeat(2048 - 21) + '?[31mcaf?? last-line']]);
+  // A dispatch whose budget runs out stops the launch through its signal; the report must survive that.
+  reports.length = 0;
+  const { events, claimNext } = fake({ job: { id: '42', text: 'slow' }, until: Date.now() + 6500 });
+  assert.equal(await dispatchOnce(claimNext, run, signal()), 'failed');
+  assert.deepEqual(events, ['fail']);
+  assert.deepEqual(reports, [['worker', 'killed by SIGKILL\nstarted']]);
 });
 
 test('entrypoint is opt-in and honors an already-held host lock', async t => {
