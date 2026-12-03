@@ -1,17 +1,20 @@
 import { Schema } from 'effect';
 
 export const actions = [
-  'status', 'channels', 'create', 'read', 'post', 'wait',
+  'status', 'channels', 'create', 'read', 'post', 'wait', 'presence',
   'task_create', 'task_plan', 'task_list', 'task_claim', 'task_renew', 'task_release', 'task_complete', 'task_fail',
   'task_block', 'task_unblock', 'task_reopen', 'task_cancel',
 ] as const;
 export const blockKinds = ['needs_input', 'awaiting_approval'] as const;
+/** Self-reported session presence for the viewer rail; never reveals lease holders. */
+export const presenceStatuses = ['working', 'idle', 'done'] as const;
 /** Who or what stands behind a completed task: a command this session ran, its own reading, or a person. */
 export const verificationTiers = ['agent', 'process', 'human'] as const;
 export const taskStates = ['open', 'all', 'waiting', 'ready', 'claimed', 'blocked', 'completed', 'failed', 'canceled'] as const;
 
 export const Action = Schema.Literals(actions);
 export const BlockKind = Schema.Literals(blockKinds);
+export const PresenceStatus = Schema.Literals(presenceStatuses);
 export const VerificationTier = Schema.Literals(verificationTiers);
 export const TaskState = Schema.Literals(taskStates);
 
@@ -50,6 +53,8 @@ export const BoardInput = Schema.Struct({
   before: Schema.String.pipe(Schema.optional),
   waitSeconds: Schema.Finite.pipe(Schema.optional),
   kind: BlockKind.pipe(Schema.optional),
+  status: PresenceStatus.pipe(Schema.optional),
+  model: Schema.String.pipe(Schema.optional),
   plan: PlanTask.pipe(Schema.Array, Schema.optional),
 });
 export type BoardInput = typeof BoardInput.Type;

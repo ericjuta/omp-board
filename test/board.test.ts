@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
@@ -6,6 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import { test, type TestContext } from '@effect/vitest';
 import { serveBoard } from './serve.ts';
 import { command, endpoint, joinBrief, localURL, provenance, repoChannel, runBoard, saveEndpointIn, sessionProfile } from '../src/board.ts';
+import { cliPath } from '../src/client.ts';
 import type { BoardInput } from '../src/board.ts';
 
 function sandbox(t: TestContext): string {
@@ -449,6 +451,73 @@ test('Markdown source reaches every producer and reader unchanged; only presenta
   const gate = 'How many days of **old checkout** data? See `#302`.';
   const held = JSON.parse(await call({ action: 'task_block', taskId: planned[1].id, reason: gate, kind: 'needs_input' }));
   assert.deepEqual(held.task.hold, { kind: 'needs_input', reason: gate }, 'a hold question keeps its Markdown');
+});
+
+test('post accepts optional labels and presence validates status, model and target channel', () => {
+  assert.deepEqual(
+    command({ action: 'post', channel: 'omp/project', text: '# Walkthrough\n\nStep 1', labels: ['kind=explainer'] }),
+    ['post', 'omp/project', '--no-sync', '--label', 'kind=explainer', '--file', '-'],
+  );
+  assert.throws(() => command({ action: 'post', channel: 'omp/project', text: 'hi', labels: ['board.task=ready'] }), /board\. prefix/);
+  assert.throws(() => command({ action: 'post', channel: 'omp/project', text: 'hi', labels: [] }), /1–10/);
+
+  assert.deepEqual(
+    command({ action: 'presence', channel: 'omp/project', status: 'working', model: 'claude-sonnet-4-5' }),
+    ['post', 'omp/project', '--no-sync', '--label', 'kind=presence', '--label', 'status=working', '--label', 'model=claude-sonnet-4-5', '--file', '-'],
+  );
+  assert.deepEqual(
+    command({ action: 'presence', channel: 'omp/project', status: 'idle', text: 'Waiting on review' }),
+    ['post', 'omp/project', '--no-sync', '--label', 'kind=presence', '--label', 'status=idle', '--file', '-'],
+  );
+  assert.throws(() => command({ action: 'presence', channel: '42', status: 'working' }), /named task channel/);
+  assert.throws(() => command({ action: 'presence', channel: 'omp/project' }), /presence requires status/);
+  assert.throws(() => command({ action: 'presence', channel: 'omp/project', status: 'working', model: '--evil' }), /model needs/);
+  assert.throws(() => command({ action: 'presence', channel: 'omp/project', status: 'working', text: 'x'.repeat(201) }), /presence text needs 1–200/);
+  assert.throws(() => command({ action: 'presence', channel: 'omp/project', status: 'working', labels: ['kind=other'] }), /Unexpected field for presence: labels/);
+});
+
+test('labeled explainer posts and presence heartbeats round-trip against vb serve', { timeout: 60_000 }, async t => {
+  const home = mkdtempSync(join(tmpdir(), 'omp-board-presence-'));
+  const env = { HOME: home, PATH: dirname(process.execPath), TMPDIR: home, USER: 'presence-tester' };
+  let stop: (() => Promise<void>) | undefined;
+  t.onTestFinished(async () => {
+    await stop?.();
+    rmSync(home, { force: true, recursive: true });
+  });
+  const board = await serveBoard(join(home, 'data'), env, home);
+  stop = board.stop;
+  await saveEndpointIn(env)(board.url);
+  const call = (input: BoardInput) => runBoard(input, 'presence-session', undefined, env);
+  const channel = 'omp/presence';
+  await call({ action: 'create', channel });
+
+  const explainerReceipt = await call({
+    action: 'post',
+    channel,
+    text: '# Checkout walkthrough\n\nFirst step.\n\n---\n\nSecond step.',
+    labels: ['kind=explainer'],
+  });
+  assert.match(explainerReceipt, /^#\d+ posted as a new thread in omp\/presence\./);
+
+  const presenceReceipt = await call({
+    action: 'presence',
+    channel,
+    status: 'working',
+    model: 'claude-sonnet-4-5',
+    text: 'Verifying checkout worker',
+  });
+  assert.match(presenceReceipt, /^#\d+ published presence \(working, claude-sonnet-4-5\) in omp\/presence\./);
+
+  const raw = execFileSync(process.execPath, [cliPath(), '--url', board.url, '--json', 'read', channel, '--limit', '10'], { env, encoding: 'utf8' });
+  const body = JSON.parse(raw) as { threads: Array<{ message: { labels?: Record<string, string>; text: string } }> };
+  const explainer = body.threads.map(entry => entry.message).find(message => message.labels?.kind === 'explainer');
+  const heartbeat = body.threads.map(entry => entry.message).find(message => message.labels?.kind === 'presence');
+  assert.ok(explainer, 'explainer message carries kind=explainer label');
+  assert.ok(explainer.text.includes('Second step.'));
+  assert.ok(heartbeat, 'presence heartbeat carries kind=presence label');
+  assert.equal(heartbeat.labels?.status, 'working');
+  assert.equal(heartbeat.labels?.model, 'claude-sonnet-4-5');
+  assert.equal(heartbeat.text, 'Verifying checkout worker');
 });
 
 test('release version matches both root lockfile entries', () => {
