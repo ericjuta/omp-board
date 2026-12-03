@@ -69,7 +69,7 @@ Replace the example hostname. The URL is saved in `$XDG_CONFIG_HOME/omp-board/ur
 
 Effect 4.1.7 provides the orchestration boundary. Every request, plan task, verification and wire message is an Effect `Schema`; the TypeScript types are derived from the schemas rather than declared beside them. The typed error channel uses `Schema.TaggedError` for invalid input, endpoint failure, board unavailable, unreadable result and cancelled. Platform work (files, paths, child processes, digests) runs against one `ManagedRuntime`. The boundary bridges OMP's `AbortSignal` to the subprocess. The split keeps the tool schema, `vb` argv, JSON shapes, and messages unchanged.
 
-The root `tsconfig.json` enables the Effect language service with every `@effect/tsgo` diagnostic at `error` severity, and fails the type gate on suggestions and warnings too. Intentional unstable platform APIs are listed in `allowedUnstableApis`/`allowedExperimentalApis`. The `dispatcher`, `publisher` and `eval/consensus` harness projects inherit the compiler options but set `"plugins": []`: they are development harnesses, not part of the published plugin, and keep a plain `tsrs` typecheck.
+The root `tsconfig.json` enables the Effect language service with every `@effect/tsgo` diagnostic at `error` severity, and fails the type gate on suggestions and warnings too. Intentional unstable platform APIs are listed in `allowedUnstableApis`/`allowedExperimentalApis`. Every project inherits that gate, including the `dispatcher` and `publisher` harnesses; `eval/consensus` and the `viewer` still set `"plugins": []` because their suites and DOM code are not converted yet. Each harness keeps its source gate in its own `tsconfig.json` and its suites in `test/tsconfig.json`, so test fixtures are not forced through rules meant for production code. The one deliberate exception is `publisher/approval.ts`: approval parsing and Ed25519 verification are synchronous by contract, so that file turns off only `nodeBuiltinImport` to keep Node's CPU-only `crypto`.
 
 ## Text, Markdown and provenance
 
@@ -117,7 +117,7 @@ Run `npm ci` first. If you ran `install.sh` in this checkout, `npm ci` restores 
 These gates cover the checkout:
 
 - `vp run types` runs `effect-tsgo tsrs --noEmit -p tsconfig.json`, with every Effect diagnostic at error severity.
-- `vp run check` runs the type gates (core, `viewer/` and `test/`), the board tests, and the host-install tests.
+- `vp run check` runs the type gates (core, `viewer/` and `test/`), the board tests, and the host-install tests. `test/tsconfig.json` also type-checks the dispatcher and publisher suites, whose source gates live in their own project tsconfigs.
 - `vp run coordination` builds, checks, and tests the viewer (including its Node-run TypeScript server). It also checks and tests dispatcher, publisher, and consensus, and runs the viewer visual, search, Markdown and polish end-to-end tests. Every checkout suite is a Vitest suite (imports from `@effect/vitest`, assertions still `node:assert/strict`), so one runner reports all of them.
 
 The task graph lives in `vite.config.ts` under `run.tasks`; run it with `vp run <task>` (`npx vp run <task>` if `vp` is not on your PATH). `package.json` keeps only `test`, which delegates to `vp run test:board`.
