@@ -299,4 +299,3 @@ if (launchPath !== undefined && import.meta.url === pathToFileURL(launchPath).hr
     process.exitCode = 1;
   }
 }
-
