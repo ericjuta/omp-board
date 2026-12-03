@@ -3,7 +3,7 @@
   "include": [
     "./*.ts"
   ],
-  "compilerOptions": {
-    "plugins": []
-  }
+  "exclude": [
+    "*.test.ts"
+  ]
 }
