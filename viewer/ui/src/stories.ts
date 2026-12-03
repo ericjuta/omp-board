@@ -32,9 +32,28 @@ const titleFrom = (text: string, id: string): string => {
   return `Explainer #${id}`
 }
 
-const previewFrom = (text: string): string => {
-  const flat = text.replace(/\s+/g, " ").trim()
-  return flat.length > 180 ? `${flat.slice(0, 179)}…` : flat
+const previewFrom = (text: string, title: string): string => {
+  const parts: string[] = []
+  let skippedTitle = false
+  let fence: string | undefined
+  for (const raw of text.split(/\r?\n/)) {
+    const marker = isFence(raw)
+    if (marker) {
+      fence = fence === marker ? undefined : fence ?? marker
+      continue
+    }
+    if (fence) continue
+    const cleaned = stripHeading(raw).replace(/\s+/g, " ").trim()
+    if (!cleaned || /^[-*_]{3,}$/.test(cleaned)) continue
+    if (!skippedTitle && cleaned === title) {
+      skippedTitle = true
+      continue
+    }
+    parts.push(cleaned)
+    if (parts.join(" ").length >= 160) break
+  }
+  const flat = (parts.length ? parts.join(" ") : text.replace(/\s+/g, " ").trim())
+  return flat.length > 160 ? `${flat.slice(0, 159)}…` : flat
 }
 
 const isFence = (line: string): string | undefined => {
@@ -106,12 +125,13 @@ export function parseStory(entry: Entry): Story {
     slides = [whole || "(Empty explainer)"]
   }
   const bounded = slides.slice(0, maxStorySlides)
+  const title = titleFrom(entry.text, entry.id)
   return {
     id: entry.id,
     author: entry.author || "Unknown author",
     at: entry.at,
-    title: titleFrom(entry.text, entry.id),
-    preview: previewFrom(bounded[0]!),
+    title,
+    preview: previewFrom(bounded[0]!, title),
     slides: bounded,
     entry
   }

@@ -762,6 +762,7 @@ export const styles = stylex.create({
   "story-reader": {
     display: "grid",
     gap: ".75rem",
+    scrollMarginBlockStart: "4.5rem",
     backgroundColor: "var(--desk)",
     borderWidth: 1,
     borderStyle: "solid",
@@ -813,6 +814,7 @@ export const styles = stylex.create({
   "story-button": {
     minBlockSize: 28,
     minInlineSize: 28,
+    scrollMarginBlockStart: "4.5rem",
     paddingBlock: ".2rem",
     paddingInline: ".7rem",
     fontFamily: "inherit",
@@ -834,6 +836,14 @@ export const styles = stylex.create({
       ":active": { transform: "scale(.97)" }
     },
     "@media (prefers-reduced-motion: reduce)": { transitionProperty: "none", transform: "none" }
+  },
+  "story-link": {
+    display: "inline-flex",
+    alignItems: "center",
+    minBlockSize: 28,
+    minInlineSize: 28,
+    fontSize: "var(--small)",
+    "@media (pointer: coarse)": { minBlockSize: 44 }
   },
   "story-archive": {
     display: "grid",

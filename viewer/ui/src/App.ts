@@ -397,7 +397,7 @@ function storiesStrip(h: Html.H<Message>, ctx: Context, unwatched: ReadonlyArray
         h.h3.id("stories-strip-heading").class(style("lane-title")).children("New stories"),
         h.span.class(style("caption")).children(`${unwatched.length} unwatched`)
       ),
-      h.a.attr("data-route", "").attr("href", href({ ...baseOf(ctx.route), view: "stories" })).class(style("caption"))
+      h.a.attr("data-route", "").attr("href", href({ ...baseOf(ctx.route), view: "stories" })).class(style("story-link"))
         .children(`All stories (${total})`)
     ),
     h.div.class(style("stories-row")).children(unwatched.map(story => {
@@ -463,7 +463,7 @@ function storyReader(h: Html.H<Message>, ctx: Context, story: Story, rawStep: nu
             : h.button.id("story-next").class(style("story-button")).attr("type", "button")
                 .on("click", () => Msg.StoryStepped({ delta: 1 })).children("Next")
         ),
-        openLink(h, ctx, story.id, "Open thread").id(`story-thread-${story.id}`)
+        openLink(h, ctx, story.id, "Open thread").id(`story-thread-${story.id}`).class(style("story-link"))
           .attr("aria-label", `Open thread for story #${story.id}`)
       )
     )
@@ -506,7 +506,7 @@ function storiesArchive(h: Html.H<Message>, ctx: Context, stories: ReadonlyArray
                 .attr("aria-label", `Open story #${story.id}: ${story.title}`)
                 .on("click", () => Msg.StoryOpened({ id: story.id, trigger }))
                 .children(isSeen ? "Replay story" : "Open story"),
-              openLink(h, ctx, story.id, `Open thread #${story.id}`).id(`stories-thread-${story.id}`)
+              openLink(h, ctx, story.id, `Open thread #${story.id}`).id(`stories-thread-${story.id}`).class(style("story-link"))
                 .attr("aria-label", `Open thread for story #${story.id}`)
             )
           )
@@ -776,7 +776,7 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
       const seenStories = markStorySeen($.model.seenStories, channel, id)
       return $.evolve({ seenStories, story: { id, step: 0, returnFocus: trigger } })
         .run(RecordSeenStory.make({ channel, id }).pipe(Command.asNoop))
-        .run(FocusElement.make({ id: "story-reader-close", scroll: true }).pipe(Command.asNoop))
+        .run(FocusElement.make({ id: "story-reader-close", scroll: true, nearest: true }).pipe(Command.asNoop))
     },
     StoryStepped: ($, { delta }) => {
       const current = $.model.story
