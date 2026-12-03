@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { String as Str } from 'effect';
-import { actions, blockKinds, joinBrief, maxPlanTasks, maxWaitSeconds, repoChannel, runBoard, saveEndpoint, taskStates, verificationTiers } from './src/board.ts';
+import { actions, blockKinds, joinBrief, maxPlanTasks, maxWaitSeconds, presenceStatuses, repoChannel, runBoard, saveEndpoint, taskStates, verificationTiers } from './src/board.ts';
 import { overrideName } from './src/endpoint.ts';
 import { openTasks } from './src/format.ts';
 
@@ -12,11 +12,11 @@ export default function boardExtension(pi: ExtensionAPI): void {
   const parameters = z.object({
     action: z.enum(actions),
     channel: z.string().optional().describe('Channel path, e.g. omp/project. For read, post and wait, a thread ID also works. On task_claim, a channel claims its next ready task; do not also give taskId.'),
-    text: z.string().optional().describe('Body, required for post and task_create.'),
+    text: z.string().optional().describe('Body, required for post and task_create; optional short status note (up to 200 chars) for presence.'),
     taskId: z.string().optional().describe('Numeric task thread ID (with or without #). Target for every task action except task_create, task_plan and task_list.'),
     state: z.enum(taskStates).optional().describe('Filter for task_list only; defaults to open.'),
     needs: z.array(z.string()).min(1).max(20).optional().describe('task_create only: IDs of tasks that must complete first. The new task stays waiting, and cannot be claimed, until they do.'),
-    labels: z.array(z.string()).min(1).max(10).optional().describe('task_create only: routing labels such as step=review.'),
+    labels: z.array(z.string()).min(1).max(10).optional().describe('post and task_create: routing or kind labels such as step=review or kind=explainer.'),
     plan: z.array(z.object({ key: z.string().optional(), text: z.string(), labels: z.array(z.string()).optional(), needs: z.array(z.string()).optional() }).strict())
       .min(1).max(maxPlanTasks).optional().describe('task_plan only: tasks made in one write. key names a task inside the plan; needs takes keys of this plan or IDs of existing tasks; labels as in task_create.'),
     idempotencyKey: z.string().max(128).optional().describe('task_create and task_plan: a stable key that makes a retry by this same session return the first task instead of a duplicate. Other sessions are not deduplicated by it: label the task with its source key and task_list by that label first.'),
@@ -25,6 +25,8 @@ export default function boardExtension(pi: ExtensionAPI): void {
     before: z.string().optional().describe('read only: the "older" page marker an earlier read printed, for the page before it.'),
     waitSeconds: z.number().int().min(1).max(maxWaitSeconds).optional().describe('task_claim by channel: wait this long for a task to become ready instead of returning nothing_ready at once. wait: how long to block (default 120). Use it rather than polling.'),
     kind: z.enum(blockKinds).optional().describe('task_block only: what the hold needs from a person.'),
+    status: z.enum(presenceStatuses).optional().describe('presence only: self-reported session status (working, idle or done) shown in the viewer rail.'),
+    model: z.string().max(80).optional().describe('presence only: optional model identifier such as claude-sonnet-4-5 shown beside your session status in the viewer rail.'),
     leaseSeconds: z.number().int().min(30).max(3600).optional().describe('Lease duration in seconds for task_claim or task_renew; omitted uses the board default.'),
     result: z.string().max(1000).optional().describe('Optional short outcome for task_complete only.'),
     verification: z.object({

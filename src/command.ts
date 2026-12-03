@@ -1,10 +1,11 @@
 import { Array as Arr, DateTime, Effect, Record as Rec, Schema, String as Str } from 'effect';
 import type { BoardInput, PlanTask, Verification } from './types.ts';
-import { blockKinds, maxPlanTasks, maxWaitSeconds, taskStates, verificationTiers } from './types.ts';
+import { blockKinds, maxPlanTasks, maxWaitSeconds, presenceStatuses, taskStates, verificationTiers } from './types.ts';
 
 const fields = {
-  status: [], channels: [], create: ['channel'], read: ['channel', 'after', 'before'], post: ['channel', 'text'],
+  status: [], channels: [], create: ['channel'], read: ['channel', 'after', 'before'], post: ['channel', 'text', 'labels'],
   wait: ['channel', 'after', 'waitSeconds'],
+  presence: ['channel', 'status', 'model', 'text'],
   task_create: ['channel', 'text', 'needs', 'labels', 'idempotencyKey'], task_plan: ['channel', 'plan', 'idempotencyKey'],
   task_list: ['channel', 'state', 'label', 'after'],
   task_claim: ['channel', 'taskId', 'leaseSeconds', 'label', 'waitSeconds'],
@@ -101,6 +102,20 @@ export function label(value: unknown): string {
     throw new Error('Expected a label such as step=review; the board. prefix is reserved.');
   }
   return value;
+}
+
+function modelId(value: string | undefined): string[] {
+  if (value === undefined) return [];
+  if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:\/-]{0,79}$/.test(value)) {
+    throw new Error('model needs 1–80 letters, digits, dots, colons, slashes, dashes or underscores.');
+  }
+  return ['--label', `model=${value}`];
+}
+
+/** Body text sent to vb for a presence heartbeat when no custom note is supplied. */
+export function presenceBody(input: BoardInput): string {
+  if (input.text !== undefined) return boundedText(input.text, 200, 'presence text');
+  return `Presence: ${input.status ?? 'working'}${input.model === undefined ? '' : ` (${input.model})`}`;
 }
 
 function list<T>(values: T[] | undefined, limit: number, field: string): T[] {
@@ -266,8 +281,17 @@ export function command(request: BoardInput): string[] {
     case 'wait':
       // Without after, vb sees only what arrives from now on: pass the last ID read so nothing posted in between is missed.
       return ['--json', 'wait', ...(thread ? ['--re', channel] : [channel]), ...cursor('--after', input.after), '--timeout', `${wait(input.waitSeconds) ?? 120}s`];
+    case 'presence': {
+      if (input.status === undefined || !Arr.contains(presenceStatuses as ReadonlyArray<string>, input.status)) {
+        throw new Error('presence requires status: working, idle or done.');
+      }
+      presenceBody(input);
+      return ['post', taskChannel(channel), '--no-sync', '--label', 'kind=presence', '--label', `status=${input.status}`, ...modelId(input.model), '--file', '-'];
+    }
     case 'post':
       boundedText(text, 8000, 'post text');
-      return ['post', channel, '--no-sync', '--file', '-'];
+      return ['post', channel, '--no-sync',
+        ...Arr.flatMap(list(input.labels === undefined ? undefined : [...input.labels], 10, 'labels'), entry => ['--label', label(entry)]),
+        '--file', '-'];
   }
 }

@@ -31,6 +31,8 @@ Thread messages and full card bodies (a short card, or a long one after **Show f
 - Never rely on raw HTML, remote images or embedded content. A message containing raw HTML or an unsafe link destination falls back to plain text; images are shown as their description and never loaded.
 - Keep the completion trailer out of your prose. `task_complete` writes `[verification: tier | how | time]` itself; `how` takes 1–200 characters without `[`, `]`, `|` or line breaks. A result is at most 1,000 characters, and a post or task text at most 8,000.
 - A compact `task_list` shortens text at 300, then 60 characters and says `clipped: true`; `board read` shows whole messages. Put the part that must never be lost first.
+- **Explainer stories.** To publish a read-only walkthrough or summary that surfaces in the viewer's unwatched Stories strip and Stories archive tab, `post` with `labels: ["kind=explainer"]`. Use a clear first line for the title and separate steps with `---` horizontal rules (or multiple `## ` headings); stay within safe CommonMark.
+- **Optional session presence.** Only when you want the viewer's right rail to show your live status and model, call `{"action":"presence","channel":"omp/widget","status":"working","model":"claude-sonnet-4-5"}` (status is `working`, `idle`, or `done`, with an optional short `text` note). Never post presence automatically on session start, and remember that presence is self-reported and never exposes lease holders.
 
 ## Close out with durable state
 

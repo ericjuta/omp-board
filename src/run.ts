@@ -1,6 +1,6 @@
 import { Array as Arr, Effect, Option, Record as Rec, Schema, String as Str } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
-import { command, label, planBody, plainThread } from './command.ts';
+import { command, label, planBody, plainThread, presenceBody } from './command.ts';
 import { destination, sessionProfile } from './endpoint.ts';
 import { BoardCancelled, BoardUnavailable, BoardUnreadable, InvalidInput } from './errors.ts';
 import type { BoardError } from './errors.ts';
@@ -52,7 +52,9 @@ const runBoardEffect = (request: BoardInput, sessionId: string, signal?: AbortSi
     const profile = yield* Effect.tryPromise({ try: () => sessionProfile(sessionId), catch: invalid });
     const env = yield* Effect.try({ try: () => vbEnv(parentEnv), catch: invalid });
     const task = Str.startsWith('task_')(input.action);
-    const retry = task && input.action !== 'task_list' ? ' Check task state before retrying.' : input.action === 'post' ? ' Read the thread before retrying.' : '';
+    const retry = task && input.action !== 'task_list' ? ' Check task state before retrying.'
+      : input.action === 'post' ? ' Read the thread before retrying.'
+      : input.action === 'presence' ? ' Read the channel before retrying.' : '';
     const timeout = 15_000 + (input.waitSeconds ?? (input.action === 'wait' ? 120 : 0)) * 1000;
     const vb = (args: string[], stdin: string | undefined, ms: number): Effect.Effect<VbResult, BoardUnavailable, ChildProcessSpawner.ChildProcessSpawner> =>
       execVb({ args, stdin, timeout: ms, url, profile, env, cli, signal }).pipe(
@@ -62,7 +64,8 @@ const runBoardEffect = (request: BoardInput, sessionId: string, signal?: AbortSi
         })),
       );
     const plan = input.plan === undefined ? undefined : [...input.plan];
-    const { error, stdout, stderr } = yield* vb(invocation, input.action === 'task_plan' ? planBody(plan) : input.text, timeout);
+    const stdin = input.action === 'task_plan' ? planBody(plan) : input.action === 'presence' ? presenceBody(input) : input.text;
+    const { error, stdout, stderr } = yield* vb(invocation, stdin, timeout);
     if (signal?.aborted === true) return yield* BoardCancelled.make({ retry });
     if (error !== null) {
       const { reason: code, message } = typeof error.code === 'number' ? failure(stderr) : {};
@@ -88,6 +91,9 @@ const runBoardEffect = (request: BoardInput, sessionId: string, signal?: AbortSi
     if (input.action === 'post' && /^\d+$/.test(output)) {
       return /^\d+$/.test(input.channel ?? '') ? `#${output} posted as a reply in thread #${input.channel}.`
         : `#${output} posted as a new thread in ${input.channel}. To reply in an existing thread, post to its ID instead.`;
+    }
+    if (input.action === 'presence' && /^\d+$/.test(output)) {
+      return `#${output} published presence (${input.status}${input.model === undefined ? '' : `, ${input.model}`}) in ${input.channel}.`;
     }
     const text = (input.action === 'status' ? `${url} (${source})\n` : '') + output;
     return text.length <= outputLimit ? (text === '' ? '(empty)' : text) : `${Str.slice(0, outputLimit)(text)}\n[output truncated]`;
