@@ -9,12 +9,21 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from '@effect/vitest';
-import { step } from './step.mjs';
+import { step } from './step.ts';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright-core';
+import type { Browser, Locator, Page } from 'playwright-core';
+
+interface MarkdownFixture {
+  root: string; rootText: string; rich: string; richText: string;
+  hostile: string; hostileText: string;
+  task: string; short: string; done: string; gate: string; longBody: string;
+}
+interface RequestLog { url: string; method: string; postData: string | null; }
+interface StartedServer { ready: Promise<string>; stop(): Promise<void>; }
 
 const asset = new URL('../viewer/dist/main.js', import.meta.url);
-const serverModule = new URL('../viewer/server.mjs', import.meta.url).href;
+const serverModule = new URL('../viewer/server.ts', import.meta.url).href;
 const vbCli = join(dirname(createRequire(import.meta.url).resolve('@vercel/board/package.json')), 'dist/cli.mjs');
 const channel = 'acme/markdown';
 const viewports = [[390, 844], [1365, 768]];
@@ -24,14 +33,14 @@ const remote = 'example.invalid';
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const exec = promisify(execFile);
 
-function startServer(args, cwd, env, urlPattern, name) {
+function startServer(args: string[], cwd: string, env: NodeJS.ProcessEnv, urlPattern: RegExp, name: string): StartedServer {
   const detached = process.platform !== 'win32';
   const child = spawn(process.execPath, args, { cwd, env, detached, stdio: ['ignore', 'pipe', 'pipe'] });
-  const closed = new Promise(resolve => child.once('close', resolve));
-  const ready = new Promise((resolve, reject) => {
+  const closed = new Promise<number>(resolve => child.once('close', resolve));
+  const ready = new Promise<string>((resolve, reject) => {
     let log = '';
     const timer = setTimeout(() => reject(new Error(`${name} did not announce its loopback URL:\n${log}`)), limit);
-    const scan = chunk => {
+    const scan = (chunk: string) => {
       log = (log + chunk).slice(-4096);
       const match = log.match(urlPattern);
       if (match) { clearTimeout(timer); resolve(match[0]); }
@@ -51,7 +60,7 @@ function startServer(args, cwd, env, urlPattern, name) {
         if (child.pid && detached) process.kill(-child.pid, 'SIGKILL');
         else child.kill('SIGKILL');
       } catch (error) {
-        if (error.code !== 'ESRCH') throw error;
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
       } finally {
         await closed;
       }
@@ -59,17 +68,19 @@ function startServer(args, cwd, env, urlPattern, name) {
   };
 }
 
-async function seed(boardURL, cwd, env) {
-  const vb = async (args, stdin) => {
+async function seed(boardURL: string, cwd: string, env: NodeJS.ProcessEnv): Promise<MarkdownFixture> {
+  const vb = async (args: string[], stdin = '') => {
     const pending = exec(process.execPath, [vbCli, '--url', boardURL, '--as', 'markdown-review', '--json', ...args], {
       cwd, env, timeout: limit, killSignal: 'SIGKILL',
     });
-    pending.child.stdin.on('error', () => {});
-    pending.child.stdin.end(stdin);
+    const pipe = pending.child.stdin;
+    if (!pipe) throw new Error('vb stdin pipe is unavailable');
+    pipe.on('error', () => {});
+    pipe.end(stdin);
     return JSON.parse((await pending).stdout);
   };
   await vb(['channels', 'create', channel]);
-  const post = async (target, text) => (await vb(['post', target, '--no-sync', '--file', '-'], text)).message.id;
+  const post = async (target: string, text: string): Promise<string> => (await vb(['post', target, '--no-sync', '--file', '-'], text)).message.id;
 
   const rootText = [
     'Rollout **checkout** notes',
@@ -123,18 +134,18 @@ async function seed(boardURL, cwd, env) {
     { text: 'Gate carrier.', noSync: true, labels: { goal: root } },
   ]));
   assert.equal(tasks.length, 4, 'vb plan did not return the seeded tasks');
-  const [task, short, done, gate] = tasks.map(entry => entry.id);
+  const [task, short, done, gate] = tasks.map((entry: { id: string }) => entry.id);
   await vb(['tasks', 'claim', done]);
   await vb(['tasks', 'complete', done, '--', 'Outcome **not bold**. [verification: process | vb tasks complete | 2026-11-28T14:00Z]']);
   await vb(['tasks', 'block', gate, '--kind', 'needs_input', '--', 'Hold **not bold**?']);
   return { root, rootText, rich, richText, hostile, hostileText, task, short, done, gate, longBody };
 }
 
-function bodyText(locator) {
+function bodyText(locator: Locator) {
   return locator.evaluate(el => el.textContent ?? '');
 }
 
-async function threadChecks(page, fixture, issues, phase) {
+async function threadChecks(page: Page, fixture: MarkdownFixture, issues: Set<string>, phase: string) {
   await page.locator('.thread[data-thread-route]').waitFor({ state: 'visible' });
   const rootBody = page.locator(`#thread-text-${fixture.root}`);
   await rootBody.waitFor({ state: 'visible' });
@@ -194,7 +205,7 @@ async function threadChecks(page, fixture, issues, phase) {
   }
 }
 
-async function taskChecks(page, fixture, issues, phase) {
+async function taskChecks(page: Page, fixture: MarkdownFixture, issues: Set<string>, phase: string) {
   await page.goto(new URL('/live', page.url()).href);
   await page.locator('[data-list-view="overview"] .overview').waitFor({ state: 'visible' });
   const card = page.locator(`#overview-card-${fixture.task}`);
@@ -218,7 +229,7 @@ async function taskChecks(page, fixture, issues, phase) {
   if (await body.locator('img, iframe, script, object, embed').count()) issues.add(`${phase}: expanded task raw HTML or image produced an active element`);
 }
 
-async function searchChecks(page, fixture, requests, issues, phase) {
+async function searchChecks(page: Page, fixture: MarkdownFixture, requests: RequestLog[], issues: Set<string>, phase: string) {
   await page.locator('#search-input').fill(token);
   await page.locator('.search .search-open').click();
   const results = page.locator('.search-results .result');
@@ -254,7 +265,7 @@ test('Markdown end-to-end acceptance', { timeout: 120_000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), 'omp-board-markdown-'));
   const env = { PATH: dirname(process.execPath), HOME: home, XDG_CONFIG_HOME: join(home, 'config'),
     XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), XDG_STATE_HOME: join(home, 'state'), TMPDIR: home };
-  let browser, board, viewer;
+  let browser: Browser | undefined, board: StartedServer | undefined, viewer: StartedServer | undefined;
   try {
     browser = await chromium.launch({ channel: 'chromium', headless: true, env, timeout: limit });
     board = startServer([vbCli, 'serve', '--port', '0', '--dir', join(home, 'db'), '--no-inspect', '--no-open'],
@@ -271,7 +282,7 @@ test('Markdown end-to-end acceptance', { timeout: 120_000 }, async t => {
     const origin = new URL(viewerURL).origin;
 
     // Source fidelity: the bounded history endpoint returns the seeded Markdown byte for byte.
-    const history = await (await fetch(`${viewerURL.replace(/\/live$/, '/api/history')}?channel=${encodeURIComponent(channel)}`)).json();
+    const history = await (await fetch(`${viewerURL.replace(/\/live$/, '/api/history')}?channel=${encodeURIComponent(channel)}`)).json() as { documents: { id: string; text: string }[] };
     const documents = new Map(history.documents.map(document => [document.id, document.text]));
     for (const [id, text] of [[fixture.root, fixture.rootText], [fixture.rich, fixture.richText], [fixture.hostile, fixture.hostileText], [fixture.task, fixture.longBody]]) {
       if (documents.get(id) !== text) throw new Error(`history changed the stored Markdown for #${id}`);
@@ -280,7 +291,7 @@ test('Markdown end-to-end acceptance', { timeout: 120_000 }, async t => {
     for (const [width, height] of viewports) {
       const viewport = { width, height };
       const context = await browser.newContext({ viewport, locale: 'en-US', timezoneId: 'UTC', serviceWorkers: 'block' });
-      const requests = [];
+      const requests: RequestLog[] = [];
       await context.route('**/*', route => {
         const request = route.request();
         requests.push({ url: request.url(), method: request.method(), postData: request.postData() });
@@ -290,10 +301,10 @@ test('Markdown end-to-end acceptance', { timeout: 120_000 }, async t => {
       page.setDefaultTimeout(limit);
       try {
         await step(`${width}×${height} Markdown surfaces`, async () => {
-          const issues = new Set();
+          const issues = new Set<string>();
           const response = await page.goto(`${viewerURL}?thread=${fixture.root}`);
           assert.ok(response?.ok(), `Viewer page returned HTTP ${response?.status()}`);
-          const policy = response.headers()['content-security-policy'];
+          const policy = response!.headers()['content-security-policy'];
           if (policy !== csp) issues.add(`CSP changed: ${JSON.stringify(policy)}`);
           // Overflow and surface checks measure final text metrics, not a fallback face.
           await page.evaluate(() => document.fonts.ready);

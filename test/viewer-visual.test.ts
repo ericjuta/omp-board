@@ -6,12 +6,26 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from '@effect/vitest';
-import { step } from './step.mjs';
+import { step } from './step.ts';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright-core';
+import type { Browser, Locator, Page } from 'playwright-core';
+
+type TaskState = 'input' | 'approval' | 'leased' | 'ready' | 'waiting' | 'completed' | 'failed' | 'canceled';
+interface VisualTaskSpec { key: TaskState; text: string; needs?: { key: TaskState }[]; }
+interface VisualFixture {
+  title: string; root: string;
+  replies: { id: string; text: string }[];
+  gates: { id: string; kind: string; text: string }[];
+  ids: Record<TaskState, string>;
+  outcomes: Partial<Record<TaskState, string>>;
+  specs: VisualTaskSpec[];
+  now: number;
+}
+interface StartedServer { ready: Promise<string>; stop(): Promise<void>; }
 
 const asset = new URL('../viewer/dist/main.js', import.meta.url);
-const serverModule = new URL('../viewer/server.mjs', import.meta.url).href;
+const serverModule = new URL('../viewer/server.ts', import.meta.url).href;
 const vbCli = join(dirname(createRequire(import.meta.url).resolve('@vercel/board/package.json')), 'dist/cli.mjs');
 const channel = 'acme/widget';
 const quiet = 'acme/quiet';
@@ -21,14 +35,14 @@ const limit = 5_000;
 const shots = process.env.VIEWER_SCREENSHOTS;
 const exec = promisify(execFile);
 
-function startServer(args, cwd, env, urlPattern, name) {
+function startServer(args: string[], cwd: string, env: NodeJS.ProcessEnv, urlPattern: RegExp, name: string): StartedServer {
   const detached = process.platform !== 'win32';
   const child = spawn(process.execPath, args, { cwd, env, detached, stdio: ['ignore', 'pipe', 'pipe'] });
-  const closed = new Promise(resolve => child.once('close', resolve));
-  const ready = new Promise((resolve, reject) => {
+  const closed = new Promise<number>(resolve => child.once('close', resolve));
+  const ready = new Promise<string>((resolve, reject) => {
     let log = '';
     const timer = setTimeout(() => reject(new Error(`${name} did not announce its loopback URL:\n${log}`)), limit);
-    const scan = chunk => {
+    const scan = (chunk: string) => {
       log = (log + chunk).slice(-4096);
       const match = log.match(urlPattern);
       if (match) { clearTimeout(timer); resolve(match[0]); }
@@ -48,7 +62,7 @@ function startServer(args, cwd, env, urlPattern, name) {
         if (child.pid && detached) process.kill(-child.pid, 'SIGKILL');
         else child.kill('SIGKILL');
       } catch (error) {
-        if (error.code !== 'ESRCH') throw error;
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
       } finally {
         await closed;
       }
@@ -56,24 +70,26 @@ function startServer(args, cwd, env, urlPattern, name) {
   };
 }
 
-async function seed(boardURL, cwd, env) {
+async function seed(boardURL: string, cwd: string, env: NodeJS.ProcessEnv): Promise<VisualFixture> {
   // Freeze relative "ago" text at 0s: it is otherwise a growing, wrapping metadata line
   // whose height depends on how long seeding took, which moves the 320×568 fold.
   const now = Date.now();
-  const vb = async (args, stdin) => {
+  const vb = async (args: string[], stdin = '') => {
     const pending = exec(process.execPath, [vbCli, '--url', boardURL, '--as', 'visual-review', '--json', ...args], {
       cwd, env, timeout: limit, killSignal: 'SIGKILL',
     });
     // If the command fails before consuming stdin, execFile reports the exit error.
-    pending.child.stdin.on('error', () => {});
-    pending.child.stdin.end(stdin);
+    const pipe = pending.child.stdin;
+    if (!pipe) throw new Error('vb stdin pipe is unavailable');
+    pipe.on('error', () => {});
+    pipe.end(stdin);
     return JSON.parse((await pending).stdout);
   };
-  const post = async (target, text) => (await vb(['post', target, '--no-sync', '--file', '-'], text)).message.id;
+  const post = async (target: string, text: string): Promise<string> => (await vb(['post', target, '--no-sync', '--file', '-'], text)).message.id;
   for (const name of [channel, quiet]) await vb(['channels', 'create', name]);
   const title = 'Decide whether to roll out the checkout migration.';
   const root = await post(channel, title);
-  const specs = [
+  const specs: VisualTaskSpec[] = [
     { key: 'input', text: 'Set checkout retention.' },
     { key: 'approval', text: 'Schedule the rollout.', needs: [{ key: 'completed' }] },
     { key: 'leased', text: 'Check compatibility on the staging worker. Record the runtime version and whether checkout still works after the migration.' },
@@ -83,24 +99,24 @@ async function seed(boardURL, cwd, env) {
     { key: 'failed', text: 'Check the legacy import.' },
     { key: 'canceled', text: 'Try the superseded rollback plan.' },
   ];
-  const { tasks } = await vb(['tasks', 'create', channel, '--file', '-'], JSON.stringify(specs.map(task => ({
-    ...task, noSync: true, labels: { goal: root },
+  const { tasks } = await vb(['tasks', 'create', channel, '--file', '-'], JSON.stringify(specs.map(spec => ({
+    ...spec, noSync: true, labels: { goal: root },
   }))));
-  assert.deepEqual(tasks.map(task => task.text), specs.map(spec => spec.text), 'vb plan did not return the seeded tasks in order');
-  const ids = Object.fromEntries(specs.map(({ key }, i) => [key, tasks[i].id]));
+  assert.deepEqual(tasks.map((task: { text: string }) => task.text), specs.map(spec => spec.text), 'vb plan did not return the seeded tasks in order');
+  const ids = Object.fromEntries(specs.map(({ key }, i) => [key, tasks[i].id])) as Record<TaskState, string>;
   const gates = [
     { id: ids.input, kind: 'needs_input', text: 'How many days should we keep the old checkout data?' },
     { id: ids.approval, kind: 'awaiting_approval', text: 'Can we start the rollout after the Monday backup?' },
   ];
-  const outcomes = {
+  const outcomes: Partial<Record<TaskState, string>> = {
     completed: 'Dry run reached schema revision 17.',
     failed: 'The legacy import did not preserve timestamps.',
     canceled: 'Replaced by the staged rollout plan.',
   };
-  const claim = id => vb(['tasks', 'claim', id, '--lease', '600s']);
+  const claim = (id: string) => vb(['tasks', 'claim', id, '--lease', '600s']);
   const proof = ' [verification: process | vb tasks complete | 2026-11-28T14:00Z]';
-  for (const action of ['complete', 'fail', 'cancel']) {
-    const key = { complete: 'completed', fail: 'failed', cancel: 'canceled' }[action];
+  for (const action of ['complete', 'fail', 'cancel'] as const) {
+    const key = ({ complete: 'completed', fail: 'failed', cancel: 'canceled' } as const)[action];
     if (action !== 'cancel') await claim(ids[key]);
     await vb(['tasks', action, ids[key], '--', outcomes[key] + (key === 'completed' ? proof : '')]);
   }
@@ -116,19 +132,19 @@ async function seed(boardURL, cwd, env) {
   return { title, root, replies, gates, ids, outcomes, specs, now };
 }
 
-async function measureLayout(page) {
+async function measureLayout(page: Page) {
   return page.evaluate(() => {
     // Scan the entire document, including below the fold. Exclude text/targets
     // that the UI hides or fully clips (including unexpanded preview text).
     const styles = new WeakMap();
-    function css(element) {
+    function css(element: Element) {
       if (!styles.has(element)) styles.set(element, getComputedStyle(element));
       return styles.get(element);
     }
-    function painted(element, rect, target = false) {
+    function painted(element: Element, rect: DOMRect, target = false) {
       if (rect.width <= 0 || rect.height <= 0 || css(element).visibility !== 'visible') return false;
       let { left, right, top, bottom } = rect;
-      for (let node = element; node; node = node.parentElement) {
+      for (let node: Element | null = element; node; node = node.parentElement) {
         const style = css(node);
         if (style.opacity === '0' || style.clipPath === 'inset(50%)' || style.contentVisibility === 'hidden') return false;
         if (node === document.documentElement || node === document.body || (target && node === element)) continue;
@@ -140,7 +156,7 @@ async function measureLayout(page) {
       }
       return true;
     }
-    const identify = el => el.id ? `#${el.id}` : `${el.localName}${[...el.classList].map(name => `.${name}`).join('')}`;
+    const identify = (el: Element) => el.id ? `#${el.id}` : `${el.localName}${[...el.classList].map((name: string) => `.${name}`).join('')}`;
     const smallTargets = [];
     for (const element of document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [role="link"], [role="tab"]')) {
       for (const rect of element.getClientRects()) {
@@ -151,10 +167,10 @@ async function measureLayout(page) {
     }
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
-    const smallText = new Set();
+    const smallText = new Set<string>();
     for (let node; (node = walker.nextNode());) {
-      const element = node.parentElement;
-      const text = node.textContent.trim();
+      const element = node.parentElement!;
+      const text = node.textContent!.trim();
       const size = parseFloat(css(element).fontSize);
       if (!text || size >= 12) continue;
       range.selectNodeContents(node);
@@ -167,37 +183,30 @@ async function measureLayout(page) {
   });
 }
 
-async function checkLayout(page, issues, phase) {
+async function checkLayout(page: Page, issues: Set<string>, phase: string) {
   const { smallTargets, smallText, clientWidth, scrollWidth } = await measureLayout(page);
   if (smallTargets.length) issues.add(`${phase}: targets below 24×24 CSS px: ${smallTargets.join('; ')}`);
   if (smallText.length) issues.add(`${phase}: text below 12 CSS px: ${smallText.join('; ')}`);
   if (scrollWidth > clientWidth) issues.add(`${phase}: horizontal overflow: scrollWidth ${scrollWidth} > clientWidth ${clientWidth}`);
 }
 
-async function visibleText(locator) {
-  return locator.evaluateAll(elements => elements.filter(el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+async function visibleText(locator: Locator) {
+  return locator.evaluateAll(elements => elements.filter((el): el is HTMLElement => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
     .map(el => el.innerText.trim()).join('\n'));
 }
 
-async function checkGates(page, fixture, issues) {
-  const measured = await page.locator('.overview .holds .question').evaluateAll(elements => ({
+async function measureGates(page: Page) {
+  return page.locator('.overview .holds .question').evaluateAll(elements => ({
     scrollY, height: innerHeight, questions: elements.map(el => {
-      const { top, bottom, width } = el.getBoundingClientRect();
-      const visible = width > 0 && bottom > top && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-      return { top, bottom, text: el.innerText.trim(), visible };
+      const question = el as HTMLElement;
+      const { top, bottom, width } = question.getBoundingClientRect();
+      const visible = width > 0 && bottom > top && question.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      return { top, bottom, text: question.innerText.trim(), visible };
     }),
   }));
-  if (measured.scrollY !== 0) issues.add(`human gates: Overview had scrolled to ${measured.scrollY}px before measurement`);
-  for (const { text } of fixture.gates) {
-    const question = measured.questions.find(row => row.text === text);
-    if (!question?.visible || question.top < 0 || question.bottom > measured.height) {
-      const position = question ? `y=${question.top.toFixed(1)}–${question.bottom.toFixed(1)}, visible=${question.visible}` : 'not found';
-      issues.add(`human gate not fully above the fold: ${JSON.stringify(text)} (${position}; viewport 0–${measured.height})`);
-    }
-  }
 }
 
-async function checkNames(controls, minimum, issues, phase) {
+async function checkNames(controls: Locator, minimum: number, issues: Set<string>, phase: string) {
   const buttons = await controls.all();
   const names = await Promise.all(buttons.map(async button => {
     // Read the computed role/name, not aria-label alone. Playwright may quote
@@ -211,7 +220,7 @@ async function checkNames(controls, minimum, issues, phase) {
   }
 }
 
-async function checkDisclosure(page, scope, id, issues) {
+async function checkDisclosure(page: Page, scope: string, id: string, issues: Set<string>) {
   const controls = page.locator('main .disclosure:visible');
   const card = page.locator(`#${scope}-card-${id}`);
   const leading = card.locator('button.disclosure').first();
@@ -227,7 +236,7 @@ async function checkDisclosure(page, scope, id, issues) {
   await card.locator('button.disclosure[aria-expanded="false"]').waitFor({ state: 'visible' });
 }
 
-async function checkThread(page, fixture, issues) {
+async function checkThread(page: Page, fixture: VisualFixture, issues: Set<string>) {
   const items = await page.locator('.thread .discussion > li:visible').evaluateAll(rows => rows.map(row => ({
     id: row.id, text: row.querySelector('.board-text')?.textContent,
   })));
@@ -239,7 +248,7 @@ async function checkThread(page, fixture, issues) {
     const first = expected.findIndex((item, i) => JSON.stringify(item) !== JSON.stringify(items[i]));
     issues.add(`discussion: expected root + ${fixture.replies.length} exact replies in order, got ${items.length} rows${first < 0 ? '' : `; first mismatch at row ${first + 1}`}`);
   }
-  const states = { input: 'Needs a person', approval: 'Needs a person', leased: 'Leased', ready: 'Ready', waiting: 'Waiting', completed: 'Completed', failed: 'Failed', canceled: 'Canceled' };
+  const states: Record<TaskState, string> = { input: 'Needs a person', approval: 'Needs a person', leased: 'Leased', ready: 'Ready', waiting: 'Waiting', completed: 'Completed', failed: 'Failed', canceled: 'Canceled' };
   for (const { key, text, needs } of fixture.specs) {
     const card = page.locator(`#goal-card-${fixture.ids[key]}`);
     const heading = await visibleText(page.locator('.goal .group').filter({ has: card }).locator('h3'));
@@ -250,8 +259,9 @@ async function checkThread(page, fixture, issues) {
     if (needs?.some(need => !dependencies.includes(`#${fixture.ids[need.key]} (${states[need.key].toLowerCase()})`))) {
       issues.add(`task graph: ${key} is missing a dependency ID or state (shown: ${JSON.stringify(dependencies)})`);
     }
-    if (fixture.outcomes[key] && await visibleText(card.locator('.outcome')) !== fixture.outcomes[key]) {
-      issues.add(`task graph: missing ${key} outcome ${JSON.stringify(fixture.outcomes[key])}`);
+    const outcome = fixture.outcomes[key];
+    if (outcome && await visibleText(card.locator('.outcome')) !== outcome) {
+      issues.add(`task graph: missing ${key} outcome ${JSON.stringify(outcome)}`);
     }
     if (key === 'completed' && !(await visibleText(card.locator('.verified'))).startsWith('[process: vb tasks complete]')) {
       issues.add('task graph: a verified completion is missing its [process: …] chip');
@@ -262,7 +272,7 @@ async function checkThread(page, fixture, issues) {
   }
 }
 
-async function checkView(page, viewerURL, view, ready, fixture, viewport) {
+async function checkView(page: Page, viewerURL: string, view: string, ready: string, fixture: VisualFixture, viewport: { width: number; height: number }) {
   const url = new URL(viewerURL);
   if (view === 'thread') url.searchParams.set('thread', fixture.root);
   else if (view !== 'overview') url.searchParams.set('view', view);
@@ -273,7 +283,7 @@ async function checkView(page, viewerURL, view, ready, fixture, viewport) {
   // Layout bars measure final text metrics, not the fallback face during font loading.
   await page.evaluate(() => document.fonts.ready);
   if (shots) await page.screenshot({ path: join(shots, `${view}-${viewport.width}x${viewport.height}.png`), fullPage: true });
-  const issues = new Set();
+  const issues = new Set<string>();
   const status = await visibleText(page.locator('.freshness #status'));
   const lastRead = await visibleText(page.locator('.freshness time[datetime]'));
   if (status !== 'Live' || !lastRead) issues.add(`freshness: expected visible Live and last-read time, got ${JSON.stringify({ status, lastRead })}`);
@@ -311,8 +321,19 @@ async function checkView(page, viewerURL, view, ready, fixture, viewport) {
       const runningCount = await page.locator('.running').count();
       if (runningCount !== 1) issues.add(`running rail: expected exactly one .running landmark, found ${runningCount}`);
     }
-    if (viewport.width === 320) await checkGates(page, fixture, issues);
+    const gates = viewport.width === 320 ? await measureGates(page) : undefined;
     // The skip link has a target only in its keyboard-focused state.
+    if (gates) {
+      const scrolled = gates.scrollY;
+      for (const { text } of fixture.gates) {
+        const question = gates.questions.find((row: { text: string }) => row.text === text);
+        if (!question?.visible || question.top < 0 || question.bottom > gates.height) {
+          const position = question ? `y=${question.top.toFixed(1)}–${question.bottom.toFixed(1)}, visible=${question.visible}` : 'not found';
+          issues.add(`human gate not fully above the fold: ${JSON.stringify(text)} (${position}; viewport 0–${gates.height})`);
+        }
+      }
+      if (scrolled !== 0) issues.add(`human gates: Overview had scrolled to ${scrolled}px before measurement`);
+    }
     await page.keyboard.press('Tab');
     if (await page.locator('.skip:focus').count()) await checkLayout(page, issues, 'skip link focused');
   }
@@ -327,7 +348,7 @@ async function checkView(page, viewerURL, view, ready, fixture, viewport) {
     try {
       await checkDisclosure(page, view === 'thread' ? 'goal' : view, fixture.ids.ready, issues);
     } catch (error) {
-      issues.add(`disclosure: ${error.message}`);
+      issues.add(`disclosure: ${(error as Error).message}`);
     }
   }
   assert.ok(!issues.size, [...issues].join('\n'));
@@ -343,7 +364,7 @@ test('Board viewer visual acceptance bars', { timeout: 55_000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), 'omp-board-visual-'));
   const env = { PATH: dirname(process.execPath), HOME: home, XDG_CONFIG_HOME: join(home, 'config'),
     XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), XDG_STATE_HOME: join(home, 'state'), TMPDIR: home };
-  let browser, board, viewer;
+  let browser: Browser | undefined, board: StartedServer | undefined, viewer: StartedServer | undefined;
   try {
     browser = await chromium.launch({ channel: 'chromium', headless: true, env, timeout: limit });
     board = startServer([vbCli, 'serve', '--port', '0', '--dir', join(home, 'db'), '--no-inspect', '--no-open'],

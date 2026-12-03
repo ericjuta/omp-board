@@ -7,12 +7,13 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from '@effect/vitest';
-import { step } from './step.mjs';
+import { step } from './step.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
+import type { Browser, Locator, Page } from 'playwright-core';
 
 const asset = new URL('../viewer/dist/main.js', import.meta.url);
-const serverModule = new URL('../viewer/server.mjs', import.meta.url).href;
+const serverModule = new URL('../viewer/server.ts', import.meta.url).href;
 const vbCli = join(dirname(createRequire(import.meta.url).resolve('@vercel/board/package.json')), 'dist/cli.mjs');
 const channel = 'acme/polish';
 const quiet = 'acme/quiet';
@@ -20,21 +21,26 @@ const limit = 5_000;
 // Optional: a directory that receives light and dark pictures of the polished surface.
 const shots = process.env.VIEWER_SCREENSHOTS;
 
-function startServer(args, cwd, env, urlPattern, name) {
+interface StartedServer {
+  ready: Promise<string>;
+  stop: () => Promise<void>;
+}
+
+function startServer(args: string[], cwd: string, env: Record<string, string>, urlPattern: RegExp, name: string): StartedServer {
   const detached = process.platform !== 'win32';
   const child = spawn(process.execPath, args, { cwd, env, detached, stdio: ['ignore', 'pipe', 'pipe'] });
-  const closed = new Promise(resolve => child.once('close', resolve));
-  const ready = new Promise((resolve, reject) => {
+  const closed = new Promise(resolve => child.once('close', () => resolve(undefined)));
+  const ready = new Promise<string>((resolve, reject) => {
     let log = '';
     const timer = setTimeout(() => reject(new Error(`${name} did not announce its loopback URL:\n${log}`)), limit);
-    const scan = chunk => {
+    const scan = (chunk: string) => {
       log = (log + chunk).slice(-4096);
       const match = log.match(urlPattern);
       if (match) { clearTimeout(timer); resolve(match[0]); }
     };
     child.stdout.setEncoding('utf8').on('data', scan);
     child.stderr.setEncoding('utf8').on('data', scan);
-    child.once('error', error => { clearTimeout(timer); reject(error); });
+    child.once('error', (error: Error) => { clearTimeout(timer); reject(error); });
     void closed.then(() => {
       clearTimeout(timer);
       reject(new Error(`${name} exited before startup:\n${log}`));
@@ -47,7 +53,7 @@ function startServer(args, cwd, env, urlPattern, name) {
         if (child.pid && detached) process.kill(-child.pid, 'SIGKILL');
         else child.kill('SIGKILL');
       } catch (error) {
-        if (error.code !== 'ESRCH') throw error;
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
       } finally {
         await closed;
       }
@@ -55,21 +61,47 @@ function startServer(args, cwd, env, urlPattern, name) {
   };
 }
 
+interface SavedBoard {
+  url?: string;
+  token: string;
+}
+
+interface CreatedMessage {
+  message: { id: number };
+}
+
+interface CreatedTask {
+  id: number;
+}
+
+interface CreatedTasks {
+  tasks: CreatedTask[];
+}
+
+interface SeedInput {
+  channel?: string;
+  re?: number;
+  text: string;
+  noSync?: boolean;
+  labels?: Record<string, string>;
+  needs?: number[];
+}
+
 /** Seed one disposable Board through the local credential vb serve writes. */
-async function seed(boardURL, home) {
+async function seed(boardURL: string, home: string) {
   const hash = createHash('sha256').update(boardURL).digest('hex').slice(0, 32);
   const tokenFile = join(home, 'config', 'board', 'local', `${hash}.json`);
-  let saved;
+  let saved: SavedBoard | undefined;
   for (let attempt = 0; attempt < 100; attempt++) {
     try {
-      saved = JSON.parse(await readFile(tokenFile, 'utf8'));
+      saved = JSON.parse(await readFile(tokenFile, 'utf8')) as SavedBoard;
       break;
     } catch {
       await delay(50);
     }
   }
   assert.equal(saved?.url, boardURL, 'the seeded Board credential was not written');
-  const call = async (method, path, body) => {
+  const call = async (method: string, path: string, body?: Record<string, unknown>): Promise<any> => {
     const response = await fetch(boardURL + path, {
       method,
       headers: {
@@ -82,7 +114,7 @@ async function seed(boardURL, home) {
     if (!response.ok) throw new Error(`${method} ${path} answered ${response.status}: ${await response.text()}`);
     return response.json();
   };
-  const post = async input => (await call('POST', '/messages', { ...input, noSync: true })).message.id;
+  const post = async (input: SeedInput) => ((await call('POST', '/messages', { ...input, noSync: true })) as CreatedMessage).message.id;
   for (const path of [channel, quiet]) await call('POST', '/channels', { path });
   const root = await post({ channel, text: 'Decide whether to ship the whole-app polish release.' });
   const replies = [];
@@ -101,63 +133,69 @@ async function seed(boardURL, home) {
     '| --- | --- |',
     '| Scroll restoration | viewer |',
   ].join('\n');
-  const specs = Array.from({ length: 16 }, (_, n) => ({
+  const specs: SeedInput[] = Array.from({ length: 16 }, (_, n) => ({
     text: n === 0 ? markdown : `Ready task ${n + 1}: record the next checkout check and keep the queue moving. Note every staging worker version, the dry-run result and the follow-up the operator owes before the rollout window closes.`,
     noSync: true,
     labels: { goal: String(root) },
   }));
-  const { tasks } = await call('POST', '/tasks/batch', { channel, tasks: specs });
+  const { tasks } = (await call('POST', '/tasks/batch', { channel, tasks: specs })) as CreatedTasks;
   assert.equal(tasks.length, specs.length, 'the polish fixture tasks were not created');
   const [markdownTask, , gateTask, leasedTask] = tasks;
   const completedTask = tasks[15];
   await call('POST', `/tasks/${gateTask.id}/block`, { kind: 'needs_input', reason: 'How many days should we keep the old checkout data?' });
   await call('POST', `/tasks/${leasedTask.id}/claim`, { lease: 600 });
-  const claimed = await call('POST', `/tasks/${completedTask.id}/claim`, { lease: 600 });
+  const claimed = (await call('POST', `/tasks/${completedTask.id}/claim`, { lease: 600 })) as { claim: { epoch: number; token: string } };
   await call('POST', `/tasks/${completedTask.id}/complete`, {
     epoch: claimed.claim.epoch, token: claimed.claim.token,
     result: 'Dry run reached schema revision 17. [verification: process | npm run check | 2026-11-28T20:00Z]',
   });
   // Enough top-level open tasks to make the overview list scroll at desktop widths.
-  const extra = Array.from({ length: 18 }, (_, n) => ({ text: `Queue note ${n + 1}: independent open task for the rail.`, noSync: true }));
+  const extra: SeedInput[] = Array.from({ length: 18 }, (_, n) => ({ text: `Queue note ${n + 1}: independent open task for the rail.`, noSync: true }));
   await call('POST', '/tasks/batch', { channel, tasks: extra });
   // A three-deep dependency chain, for the delegation tree on the overview card.
-  const [chainLeaf] = (await call('POST', '/tasks/batch', { channel, tasks: [
+  const [chainLeaf] = ((await call('POST', '/tasks/batch', { channel, tasks: [
     { text: 'Leaf: import the legacy rows.', noSync: true },
-  ] })).tasks;
-  const [chainMid] = (await call('POST', '/tasks/batch', { channel, tasks: [
+  ] })) as CreatedTasks).tasks;
+  const [chainMid] = ((await call('POST', '/tasks/batch', { channel, tasks: [
     { text: 'Mid: reconcile the imported rows.', noSync: true, needs: [chainLeaf.id] },
-  ] })).tasks;
-  const [chainTop] = (await call('POST', '/tasks/batch', { channel, tasks: [
+  ] })) as CreatedTasks).tasks;
+  const [chainTop] = ((await call('POST', '/tasks/batch', { channel, tasks: [
     { text: 'Top: publish the reconciled totals.', noSync: true, needs: [chainMid.id] },
-  ] })).tasks;
+  ] })) as CreatedTasks).tasks;
   return { root, replies, tasks, markdownTask, gateTask, leasedTask, completedTask, chain: { top: chainTop, mid: chainMid, leaf: chainLeaf } };
 }
 
-async function waitFor(locator, state = 'visible') {
+async function waitFor(locator: Locator, state: 'attached' | 'detached' | 'visible' | 'hidden' = 'visible') {
   await locator.waitFor({ state, timeout: limit });
 }
 
-const readySelector = (id) => `#overview-link-${id}`;
+const readySelector = (id: number | string) => `#overview-link-${id}`;
 
-async function readyIds(page) {
+async function readyIds(page: Page) {
   return page.locator('[data-list-view="overview"] .card:not(.gate) .primary').evaluateAll(links => links.map(link => link.id));
 }
 
-async function overflow(page) {
+async function overflow(page: Page) {
   return page.evaluate(() => ({ clientWidth: document.documentElement.clientWidth, scrollWidth: document.documentElement.scrollWidth }));
 }
 
-async function measureLayout(page) {
+interface MeasuredLayout {
+  smallTargets: string[];
+  smallText: string[];
+}
+
+async function measureLayout(page: Page): Promise<MeasuredLayout> {
   return page.evaluate(() => {
-    const styles = new WeakMap();
-    function css(element) {
-      if (!styles.has(element)) styles.set(element, getComputedStyle(element));
-      return styles.get(element);
+    const styles = new WeakMap<Element, CSSStyleDeclaration>();
+    function css(element: Element): CSSStyleDeclaration {
+      let style = styles.get(element);
+      if (!style) { style = getComputedStyle(element); styles.set(element, style); }
+      return style;
     }
-    function painted(element, rect, target = false) {
+    function painted(element: Element, rect: DOMRect, target = false): boolean {
       if (rect.width <= 0 || rect.height <= 0 || css(element).visibility !== 'visible') return false;
       let { left, right, top, bottom } = rect;
-      for (let node = element; node; node = node.parentElement) {
+      for (let node: HTMLElement | null = element as HTMLElement; node; node = node.parentElement) {
         const style = css(node);
         if (style.opacity === '0' || style.clipPath === 'inset(50%)' || style.contentVisibility === 'hidden') return false;
         if (node === document.documentElement || node === document.body || (target && node === element)) continue;
@@ -169,24 +207,25 @@ async function measureLayout(page) {
       }
       return true;
     }
-    const identify = el => el.id ? `#${el.id}` : `${el.localName}${[...el.classList].map(name => `.${name}`).join('')}`;
+    const identify = (el: Element) => el.id ? `#${el.id}` : `${el.localName}${[...el.classList].map((name: string) => `.${name}`).join('')}`;
     // Layout returns fractional boxes, so a 24px minimum can measure 23.99997 at DPR 1.
     // Tolerate that float error only; a value a real font or padding produces is far larger.
     const epsilon = 0.01;
-    const smallTargets = [];
+    const smallTargets: string[] = [];
     for (const element of document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [role="link"], [role="tab"]')) {
       for (const rect of element.getClientRects()) {
         if ((rect.width < 24 - epsilon || rect.height < 24 - epsilon) && painted(element, rect, true)) {
-          smallTargets.push(`${identify(element)} ${JSON.stringify(element.textContent.trim())}: ${rect.width}×${rect.height} CSS px (lh=${css(element).lineHeight} min=${css(element).minBlockSize} fs=${css(element).fontSize} transform=${css(element).transform} dpr=${devicePixelRatio})`);
+          smallTargets.push(`${identify(element)} ${JSON.stringify(element.textContent?.trim())}: ${rect.width}×${rect.height} CSS px (lh=${css(element).lineHeight} min=${css(element).minBlockSize} fs=${css(element).fontSize} transform=${css(element).transform} dpr=${devicePixelRatio})`);
         }
       }
     }
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
-    const smallText = new Set();
+    const smallText = new Set<string>();
     for (let node; (node = walker.nextNode());) {
-      const element = node.parentElement;
-      const text = node.textContent.trim();
+      const element: HTMLElement | null = node.parentElement;
+      if (!element) continue;
+      const text = node.textContent?.trim() ?? '';
       const size = parseFloat(css(element).fontSize);
       if (!text || size >= 12 - epsilon) continue;
       range.selectNodeContents(node);
@@ -198,7 +237,7 @@ async function measureLayout(page) {
   });
 }
 
-async function checkLayout(page, issues, phase) {
+async function checkLayout(page: Page, issues: Set<string>, phase: string) {
   const { smallTargets, smallText } = await measureLayout(page);
   if (smallTargets.length) issues.add(`${phase}: targets below 24×24 CSS px: ${smallTargets.join('; ')}`);
   if (smallText.length) issues.add(`${phase}: text below 12 CSS px: ${smallText.join('; ')}`);
@@ -211,32 +250,45 @@ async function checkLayout(page, issues, phase) {
  * chain onto the document desk, so a selected row or a subtle code surface is
  * measured against the colour the browser actually paints.
  */
-async function contrastReport(page, selectors) {
+interface ParsedColor {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+interface ContrastPair {
+  selector: string;
+  missing?: boolean;
+  ratio?: number;
+}
+
+async function contrastReport(page: Page, selectors: string[]): Promise<ContrastPair[]> {
   return page.evaluate(list => {
-    const parse = value => {
+    const parse = (value: string): ParsedColor | null => {
       const match = value.match(/rgba?\(([^)]+)\)/);
       if (!match) return null;
       const parts = match[1].split(/[\s,/]+/).filter(Boolean).map(Number);
       return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 };
     };
-    const channel = value => {
+    const channel = (value: number) => {
       value /= 255;
       return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
     };
-    const luminance = ({ r, g, b }) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
-    const blend = (top, bottom) => ({
+    const luminance = ({ r, g, b }: ParsedColor) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    const blend = (top: ParsedColor, bottom: ParsedColor): ParsedColor => ({
       r: top.r * top.a + bottom.r * (1 - top.a),
       g: top.g * top.a + bottom.g * (1 - top.a),
       b: top.b * top.a + bottom.b * (1 - top.a),
       a: 1,
     });
-    const ratio = (a, b) => {
+    const ratio = (a: ParsedColor, b: ParsedColor) => {
       const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
       return (hi + 0.05) / (lo + 0.05);
     };
-    const background = element => {
-      const layers = [];
-      for (let node = element; node; node = node.parentElement) {
+    const background = (element: Element) => {
+      const layers: ParsedColor[] = [];
+      for (let node: HTMLElement | null = element as HTMLElement; node; node = node.parentElement) {
         const color = parse(getComputedStyle(node).backgroundColor);
         if (color && color.a > 0) {
           layers.push(color);
@@ -247,26 +299,26 @@ async function contrastReport(page, selectors) {
       return layers.reduceRight((under, layer) => blend(layer, under), { ...desk, a: 1 });
     };
     return list.map(selector => {
-      const element = [...document.querySelectorAll(selector)].find(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+      const element = [...document.querySelectorAll(selector)].find(node => (node as HTMLElement).checkVisibility({ opacityProperty: true, visibilityProperty: true }));
       if (!element) return { selector, missing: true };
-      const color = parse(getComputedStyle(element).color);
+      const color = parse(getComputedStyle(element).color)!;
       return { selector, ratio: Number(ratio(color, background(element)).toFixed(2)) };
     });
   }, selectors);
 }
 
-async function redOutsideGates(page) {
+async function redOutsideGates(page: Page) {
   return page.evaluate(() => {
     const reds = new Set([
       'rgb(192, 40, 45)', 'rgb(255, 99, 105)',
       'rgb(122, 32, 36)', 'rgb(255, 180, 180)',
       'rgb(164, 14, 18)', 'rgb(255, 158, 161)',
     ]);
-    const offenders = [];
+    const offenders: string[] = [];
     for (const element of document.querySelectorAll('body *')) {
       if (element.closest('.gate')) continue;
       const style = getComputedStyle(element);
-      for (const property of ['color', 'backgroundColor', 'borderTopColor', 'borderLeftColor', 'borderRightColor', 'borderBottomColor']) {
+      for (const property of ['color', 'backgroundColor', 'borderTopColor', 'borderLeftColor', 'borderRightColor', 'borderBottomColor'] as const) {
         if (reds.has(style[property])) offenders.push(`${element.localName}.${element.className} ${property}=${style[property]}`);
       }
     }
@@ -274,44 +326,80 @@ async function redOutsideGates(page) {
   });
 }
 
-async function blurReport(page) {
+interface BlurReport {
+  blurred: string[];
+  nav: { position: string; background: string; filter: string } | null;
+}
+
+async function blurReport(page: Page): Promise<BlurReport> {
   return page.evaluate(() => {
-    const blurred = [];
+    // Chrome still resolves the prefixed alias, which the DOM typings do not declare.
+    const backdrop = (style: CSSStyleDeclaration) => style.backdropFilter || (style as unknown as { webkitBackdropFilter: string }).webkitBackdropFilter;
+    const blurred: string[] = [];
     for (const element of document.querySelectorAll('body *')) {
-      const filter = getComputedStyle(element).backdropFilter || getComputedStyle(element).webkitBackdropFilter;
+      const filter = backdrop(getComputedStyle(element));
       if (filter && filter !== 'none') blurred.push(`${element.localName}${element.id ? `#${element.id}` : ''}${element.className ? `.${element.className}` : ''}`);
     }
     const nav = document.querySelector('ui-tabs-list');
     const style = nav ? getComputedStyle(nav) : null;
-    return { blurred, nav: style ? { position: style.position, background: style.backgroundColor, filter: style.backdropFilter || style.webkitBackdropFilter } : null };
+    return { blurred, nav: style ? { position: style.position, background: style.backgroundColor, filter: backdrop(style) } : null };
   });
 }
 
-async function gateFold(page, questions) {
+interface GateRow {
+  top: number;
+  bottom: number;
+  width: number;
+  text: string;
+  visible: boolean;
+}
+
+interface GateFold {
+  scrollY: number;
+  height: number;
+  rows: (GateRow | null)[];
+}
+
+async function gateFold(page: Page, questions: string[]): Promise<GateFold> {
   return page.evaluate(expected => {
     const rows = [...document.querySelectorAll('.overview .holds .question')].map(element => {
       const { top, bottom, width } = element.getBoundingClientRect();
-      return { top, bottom, width, text: element.innerText.trim(), visible: element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) };
+      return { top, bottom, width, text: (element as HTMLElement).innerText.trim(), visible: (element as HTMLElement).checkVisibility({ opacityProperty: true, visibilityProperty: true }) };
     });
-    return { scrollY, height: innerHeight, rows: expected.map(text => rows.find(row => row.text === text) ?? null) };
+    return { scrollY, height: innerHeight, rows: expected.map((text: string) => rows.find(row => row.text === text) ?? null) };
   }, questions);
 }
 
 /** Record every Web Animations call, so keyboard and reduced-motion opens can assert none. */
+interface RecordedAnimation {
+  tag: string;
+  className: string;
+  pane: boolean;
+  thread: boolean;
+  keyframes: string[][];
+  duration: number | undefined;
+  easing: unknown;
+}
+
+interface PolishWindow {
+  __polishAnims: RecordedAnimation[];
+  __polishNode?: Element | null;
+}
+
 const recordAnimations = () => {
-  window.__polishAnims = [];
+  (window as unknown as PolishWindow).__polishAnims = [];
   const original = Element.prototype.animate;
-  Element.prototype.animate = function (keyframes, options) {
-    window.__polishAnims.push({
+  Element.prototype.animate = function (this: Element, input: Keyframe[] | PropertyIndexedKeyframes | null, options?: number | KeyframeAnimationOptions): Animation {
+    (window as unknown as PolishWindow).__polishAnims.push({
       tag: this.localName,
       className: String(this.className),
       pane: Boolean(this.closest('[data-pane]')),
       thread: Boolean(this.closest('[data-thread-route]')),
-      keyframes: (Array.isArray(keyframes) ? keyframes : [keyframes]).map(frame => Object.keys(frame).sort()),
-      duration: typeof options === 'number' ? options : options?.duration,
+      keyframes: (Array.isArray(input) ? input as Keyframe[] : [input as PropertyIndexedKeyframes]).map(frame => Object.keys(frame).sort()),
+      duration: typeof options === 'number' ? options : typeof options?.duration === 'number' ? options.duration : undefined,
       easing: typeof options === 'number' ? undefined : options?.easing,
     });
-    return original.call(this, keyframes, options);
+    return original.call(this, input as Keyframe[] | PropertyIndexedKeyframes, options);
   };
 };
 
@@ -323,24 +411,24 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
   const home = await mkdtemp(join(tmpdir(), 'omp-board-polish-'));
   const env = { PATH: dirname(process.execPath), HOME: home, XDG_CONFIG_HOME: join(home, 'config'),
     XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), XDG_STATE_HOME: join(home, 'state'), TMPDIR: home };
-  let browser, board, viewer;
-  let viewerURL;
-  const openPage = async (viewport, options = {}) => {
-    const context = await browser.newContext({ viewport, locale: 'en-US', timezoneId: 'UTC', serviceWorkers: 'block', ...options });
-    const origin = new URL(viewerURL).origin;
+  let browser: Browser | undefined, board: StartedServer | undefined, viewer: StartedServer | undefined;
+  let viewerURL: string | undefined;
+  const openPage = async (viewport: { width: number; height: number }, options: { colorScheme?: 'light' | 'dark'; reducedMotion?: 'reduce' | 'no-preference'; hasTouch?: boolean; isMobile?: boolean } = {}) => {
+    const context = await browser!.newContext({ viewport, locale: 'en-US', timezoneId: 'UTC', serviceWorkers: 'block', ...options });
+    const origin = new URL(viewerURL!).origin;
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     await context.addInitScript(recordAnimations);
     const page = await context.newPage();
     page.setDefaultTimeout(limit);
     return { context, page };
   };
-  const load = async (page, url = viewerURL) => {
+  const load = async (page: Page, url: string = viewerURL!) => {
     const response = await page.goto(url);
     assert.ok(response?.ok(), `Viewer page returned HTTP ${response?.status()}`);
     await waitFor(page.locator('.search'));
     await page.waitForFunction(() => document.querySelector('.freshness #status')?.textContent === 'Live', null, { timeout: limit });
   };
-  const shoot = async (page, name, fullPage = true) => {
+  const shoot = async (page: Page, name: string, fullPage = true) => {
     if (shots) await page.screenshot({ path: join(shots, `${name}.png`), fullPage });
   };
   try {
@@ -373,7 +461,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         const route = await page.locator('.thread[data-thread-route]').getAttribute('data-thread-route');
         assert.match(page.url(), new RegExp(`thread=${target}`));
         assert.equal(await page.locator('.pane-list').isVisible(), false, 'the list rail is visible on a phone');
-        const folded = new Set();
+        const folded = new Set<string>();
         await checkLayout(page, folded, '390 folded');
         assert.equal(folded.size, 0, [...folded].join('\n'));
         await shoot(page, 'thread-390x844-light', false);
@@ -387,13 +475,13 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
           assert.equal(await selected.getAttribute('id'), `overview-card-${target}`, `the selected rail row is wrong at ${width}px`);
           assert.equal(await page.locator('.pane-detail').evaluate(node => getComputedStyle(node).position), 'sticky');
           assert.equal(await page.locator('.pane-detail .thread-nav a[data-back]').isVisible(), true, `Back is offscreen at ${width}px`);
-          const issues = new Set();
+          const issues = new Set<string>();
           await checkLayout(page, issues, `${width}×${height} split`);
           assert.equal(issues.size, 0, [...issues].join('\n'));
           await shoot(page, `thread-${width}x${height}-light`, false);
         }
         await page.setViewportSize({ width: 390, height: 844 });
-        await page.waitForFunction(() => getComputedStyle(document.querySelector('.pane-list')).display === 'none', null, { timeout: limit });
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('.pane-list')!).display === 'none', null, { timeout: limit });
         assert.equal(await page.locator('.thread[data-thread-route]').getAttribute('data-thread-route'), route, 'folding back changed the thread');
         assert.match(page.url(), new RegExp(`thread=${target}`));
       } finally {
@@ -426,7 +514,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         await next.click();
         await page.waitForFunction(id => document.querySelector('.thread[data-thread-route]')?.getAttribute('data-thread-route')?.endsWith(`thread=${id}`) ?? false, second, { timeout: limit });
         const switched = await page.locator('.thread[data-thread-route]').getAttribute('data-thread-route');
-        assert.ok(switched.endsWith(`thread=${second}`), `the rail did not switch the thread (${switched})`);
+        assert.ok(switched?.endsWith(`thread=${second}`), `the rail did not switch the thread (${switched})`);
         const duringSwitch = await page.evaluate(() => scrollY);
         assert.ok(Math.abs(duringSwitch - beforeSwitch) <= 48, `switching threads moved the document ${duringSwitch - beforeSwitch}px`);
         assert.equal(await page.locator('[data-rail] [aria-current="true"]').getAttribute('id'), `overview-card-${second}`);
@@ -489,31 +577,31 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         assert.match(pressed, /^matrix\(0\.97, 0, 0, 0\.97, 0, 0\)$/, `a pressed tab did not scale: ${pressed}`);
 
         const ids = await readyIds(page);
-        await page.evaluate(() => { window.__polishAnims = []; });
+        await page.evaluate(() => { (window as unknown as PolishWindow).__polishAnims = []; });
         await page.locator(readySelector(ids[1].replace('overview-link-', ''))).click();
         await waitFor(page.locator('.thread[data-thread-route]'));
-        await page.waitForFunction(() => window.__polishAnims.length > 0, null, { timeout: limit });
-        const pointer = await page.evaluate(() => window.__polishAnims);
+        await page.waitForFunction(() => (window as unknown as PolishWindow).__polishAnims.length > 0, null, { timeout: limit });
+        const pointer = await page.evaluate(() => (window as unknown as PolishWindow).__polishAnims);
         const entrance = pointer.filter(animation => animation.pane || animation.thread);
         assert.ok(entrance.length >= 1, `a pointer open did not animate the pane: ${JSON.stringify(pointer)}`);
         for (const animation of entrance) {
-          assert.ok(animation.duration <= 200, `entry animation lasted ${animation.duration}ms`);
+          assert.ok((animation.duration ?? 0) <= 200, `entry animation lasted ${animation.duration}ms`);
           for (const keys of animation.keyframes) {
             for (const key of keys) assert.ok(['opacity', 'transform'].includes(key), `entry animated ${key}`);
           }
         }
-        assert.match(entrance[0].easing, /cubic-bezier\(0\.23, 1, 0\.32, 1\)/);
+        assert.match(String(entrance[0].easing), /cubic-bezier\(0\.23, 1, 0\.32, 1\)/);
 
         // A keyboard open (detail 0) renders in place.
         await page.locator('.pane-detail .thread-nav a[data-back]').click();
         await waitFor(page.locator('[data-list-view="overview"] .overview'));
-        await page.evaluate(() => { window.__polishAnims = []; });
+        await page.evaluate(() => { (window as unknown as PolishWindow).__polishAnims = []; });
         const keyboardLink = page.locator(readySelector(ids[2].replace('overview-link-', '')));
         await keyboardLink.focus();
         await page.keyboard.press('Enter');
         await waitFor(page.locator('.thread[data-thread-route]'));
         await delay(250);
-        assert.deepEqual(await page.evaluate(() => window.__polishAnims), [], 'a keyboard open animated the pane');
+        assert.deepEqual(await page.evaluate(() => (window as unknown as PolishWindow).__polishAnims), [], 'a keyboard open animated the pane');
         assert.deepEqual(await page.evaluate(() => document.getAnimations().length), 0, 'a keyboard open left an animation running');
       } finally {
         await context.close();
@@ -532,11 +620,11 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         assert.equal(await tab.evaluate(element => getComputedStyle(element).transform), 'none', 'reduced motion still scaled a pressed tab');
         await reduced.page.mouse.up();
         const ids = await readyIds(reduced.page);
-        await reduced.page.evaluate(() => { window.__polishAnims = []; });
+        await reduced.page.evaluate(() => { (window as unknown as PolishWindow).__polishAnims = []; });
         await reduced.page.locator(readySelector(ids[1].replace('overview-link-', ''))).click();
         await waitFor(reduced.page.locator('.thread[data-thread-route]'));
         await delay(250);
-        assert.deepEqual(await reduced.page.evaluate(() => window.__polishAnims), [], 'reduced motion still animated the pane');
+        assert.deepEqual(await reduced.page.evaluate(() => (window as unknown as PolishWindow).__polishAnims), [], 'reduced motion still animated the pane');
         assert.deepEqual(await reduced.page.evaluate(() => document.getAnimations().length), 0, 'reduced motion left an animation running');
       } finally {
         await reduced.context.close();
@@ -552,15 +640,15 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         await page.locator(readySelector(ids[1].replace('overview-link-', ''))).click();
         await waitFor(page.locator('.thread[data-thread-route]'));
         await page.evaluate(() => {
-          window.__polishNode = document.querySelector('.thread[data-thread-route]');
-          window.__polishAnims = [];
+          (window as unknown as PolishWindow).__polishNode = document.querySelector('.thread[data-thread-route]');
+          (window as unknown as PolishWindow).__polishAnims = [];
         });
         // Longer than one 5s read cycle and several 1s lease ticks.
         await delay(6_200);
         const stable = await page.evaluate(() => ({
-          same: window.__polishNode === document.querySelector('.thread[data-thread-route]'),
-          connected: window.__polishNode?.isConnected,
-          anims: window.__polishAnims,
+          same: (window as unknown as PolishWindow).__polishNode === document.querySelector('.thread[data-thread-route]'),
+          connected: (window as unknown as PolishWindow).__polishNode?.isConnected,
+          anims: (window as unknown as PolishWindow).__polishAnims,
           running: document.getAnimations().length,
         }));
         assert.equal(stable.connected, true, 'the thread node was detached by a refresh');
@@ -574,7 +662,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
     });
 
     await step('translucency is the single sticky nav bar; light and dark keep contrast and layout', async () => {
-      for (const colorScheme of ['light', 'dark']) {
+      for (const colorScheme of ['light', 'dark'] as const) {
         const { context, page } = await openPage({ width: 755, height: 783 }, { colorScheme });
         try {
           await load(page);
@@ -589,7 +677,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
           await railCard.locator('button.disclosure[aria-expanded="true"]').first().waitFor({ state: 'visible' });
           await page.evaluate(() => document.fonts.ready);
 
-          const issues = new Set();
+          const issues = new Set<string>();
           await checkLayout(page, issues, `${colorScheme} 755×783`);
           assert.equal(issues.size, 0, [...issues].join('\n'));
 
@@ -605,7 +693,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
           ]);
           for (const pair of pairs) {
             if (pair.missing) continue;
-            assert.ok(pair.ratio >= 4.5, `${colorScheme}: ${pair.selector} contrast ${pair.ratio}:1`);
+            assert.ok((pair.ratio as number) >= 4.5, `${colorScheme}: ${pair.selector} contrast ${pair.ratio}:1`);
           }
           const selected = pairs.find(pair => pair.selector.includes('task-title'));
           assert.ok(selected && !selected.missing, 'no selected rail title was measured');
@@ -615,9 +703,9 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
 
           const solids = await page.evaluate(() => ['.card.is-selected', '.gate', '.pane-detail'].map(selector => {
             const element = document.querySelector(selector);
-            if (!element) return { selector, missing: true };
+            if (!element) return { selector, missing: true } as const;
             const style = getComputedStyle(element);
-            return { selector, background: style.backgroundColor, filter: style.backdropFilter || style.webkitBackdropFilter };
+            return { selector, background: style.backgroundColor, filter: style.backdropFilter || (style as unknown as { webkitBackdropFilter: string }).webkitBackdropFilter };
           }));
           for (const solid of solids) {
             if (solid.missing) continue;
@@ -628,9 +716,9 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
 
           const blur = await blurReport(page);
           assert.deepEqual(blur.blurred, ['ui-tabs-list'], `${colorScheme}: translucency outside the nav: ${JSON.stringify(blur.blurred)}`);
-          assert.equal(blur.nav.position, 'sticky');
-          assert.match(blur.nav.background, /0\.82/, `${colorScheme}: the sticky nav has no translucent fallback-gated background (${blur.nav.background})`);
-          assert.match(blur.nav.filter, /blur\(12px\)/);
+          assert.equal(blur.nav?.position, 'sticky');
+          assert.match(blur.nav?.background ?? '', /0\.82/, `${colorScheme}: the sticky nav has no translucent fallback-gated background (${blur.nav?.background})`);
+          assert.match(blur.nav?.filter ?? '', /blur\(12px\)/);
 
           await shoot(page, `thread-755x783-${colorScheme}`, false);
           await page.locator('.pane-detail .thread-nav a[data-back]').click();
@@ -644,7 +732,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
           await shoot(page, `overview-1365x768-${colorScheme}`, false);
 
           // A verified completion lives in the goal list, where the goal group paints it.
-          await page.goto(new URL('?thread=' + fixture.root + '&channel=' + encodeURIComponent(channel), viewerURL).href);
+          await page.goto(new URL('?thread=' + fixture.root + '&channel=' + encodeURIComponent(channel), viewerURL!).href);
           await waitFor(page.locator('.thread[data-thread-route]'));
           await waitFor(page.locator('.pane-list'), 'visible');
           const goalPairs = await contrastReport(page, [
@@ -654,17 +742,17 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
           ]);
           for (const pair of goalPairs) {
             if (pair.missing) continue;
-            assert.ok(pair.ratio >= 4.5, `${colorScheme}: ${pair.selector} contrast ${pair.ratio}:1`);
+            assert.ok((pair.ratio as number) >= 4.5, `${colorScheme}: ${pair.selector} contrast ${pair.ratio}:1`);
           }
           await shoot(page, `goal-thread-1365x768-${colorScheme}`, false);
 
           // Activity rows share one scan line: the time column and body start at the same x on every row.
-          await page.goto(new URL('?view=activity&channel=' + encodeURIComponent(channel), viewerURL).href);
+          await page.goto(new URL('?view=activity&channel=' + encodeURIComponent(channel), viewerURL!).href);
           await waitFor(page.locator('.activity'));
           const activity = await contrastReport(page, ['.activity-time .mono', '.activity-time .caption']);
           for (const pair of activity) {
             if (pair.missing) continue;
-            assert.ok(pair.ratio >= 4.5, `${colorScheme}: ${pair.selector} contrast ${pair.ratio}:1`);
+            assert.ok((pair.ratio as number) >= 4.5, `${colorScheme}: ${pair.selector} contrast ${pair.ratio}:1`);
           }
           const lines = await page.evaluate(() => {
             const rows = [...document.querySelectorAll('.activity-row')].slice(0, 6);
@@ -672,7 +760,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
               const time = row.querySelector('.activity-time')?.getBoundingClientRect();
               const body = row.querySelector('.activity-body')?.getBoundingClientRect();
               return time && body ? [Math.round(time.left), Math.round(body.left)] : null;
-            }).filter(Boolean);
+            }).filter((line): line is number[] => line !== null);
           });
           assert.ok(lines.length >= 2, 'the activity view has fewer than two rows');
           assert.equal(new Set(lines.map(line => line.join(','))).size, 1, `activity rows do not share a scan line: ${JSON.stringify(lines)}`);
@@ -691,7 +779,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
           // Measure settled metrics: no entry animation in flight and the fonts loaded.
           await phone.page.evaluate(() => document.fonts.ready);
           await phone.page.waitForFunction(() => document.getAnimations().length === 0, null, { timeout: limit });
-          const folded = new Set();
+          const folded = new Set<string>();
           await checkLayout(phone.page, folded, `${colorScheme} 390×844 phone`);
           assert.equal(folded.size, 0, [...folded].join('\n'));
           await shoot(phone.page, `thread-390x844-${colorScheme}`, false);
@@ -743,7 +831,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
       try {
         await load(page);
         await waitFor(page.locator('.overview'));
-        const issues = new Set();
+        const issues = new Set<string>();
         await checkLayout(page, issues, '320×568 overview');
         const fold = await gateFold(page, ['How many days should we keep the old checkout data?']);
         const gate = fold.rows[0];
@@ -755,13 +843,13 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
 
         // The same tasks appear in the rail and in the thread's goal list at split widths.
         await page.setViewportSize({ width: 1365, height: 768 });
-        await page.goto(new URL('?thread=' + fixture.root + '&channel=' + encodeURIComponent(channel), viewerURL).href);
+        await page.goto(new URL('?thread=' + fixture.root + '&channel=' + encodeURIComponent(channel), viewerURL!).href);
         await waitFor(page.locator('.thread[data-thread-route]'));
         await waitFor(page.locator('.pane-list'), 'visible');
         const names = await page.locator('main .disclosure:visible').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')));
         assert.ok(names.length >= 4, `expected the same tasks in the rail and goal list, got ${names.length} disclosures`);
         assert.equal(new Set(names).size, names.length, `duplicate disclosure names: ${JSON.stringify(names)}`);
-        assert.ok(names.some(name => name.includes('goal tasks')), 'the goal list does not name its scope');
+        assert.ok(names.some(name => name?.includes('goal tasks')), 'the goal list does not name its scope');
       } finally {
         await context.close();
       }
@@ -782,12 +870,12 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         await page.evaluate(() => document.fonts.ready);
         const route = await page.locator('.thread[data-thread-route]').getAttribute('data-thread-route');
         const state = () => page.evaluate(() => {
-          const workspace = getComputedStyle(document.querySelector('.workspace'));
+          const workspace = getComputedStyle(document.querySelector('.workspace')!);
           return {
-            list: getComputedStyle(document.querySelector('.pane-list')).display,
+            list: getComputedStyle(document.querySelector('.pane-list')!).display,
             workspace: workspace.display,
             columns: workspace.gridTemplateColumns,
-            detail: getComputedStyle(document.querySelector('.pane-detail')).position,
+            detail: getComputedStyle(document.querySelector('.pane-detail')!).position,
             overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
           };
         });
@@ -800,7 +888,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         assert.equal(below.overflow, 0, `749px overflows by ${below.overflow}px`);
 
         await page.setViewportSize({ width: 750, height: 663 });
-        await page.waitForFunction(() => getComputedStyle(document.querySelector('.pane-list')).display !== 'none', null, { timeout: limit });
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('.pane-list')!).display !== 'none', null, { timeout: limit });
         const at = await state();
         assert.equal(at.list, 'block', 'the list rail is missing exactly at 750px');
         assert.equal(at.workspace, 'grid', 'the workspace has not split exactly at 750px');
@@ -810,18 +898,18 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         assert.equal(await page.locator('.thread[data-thread-route]').getAttribute('data-thread-route'), route, 'the thread changed when the split opened');
         assert.equal(await page.locator('[data-rail] [aria-current="true"]').getAttribute('id'), `overview-card-${target}`, 'the split lost the selected row');
         assert.equal(await page.locator('.pane-detail .thread-nav a[data-back]').isVisible(), true, 'Back is offscreen at 750px');
-        const issues = new Set();
+        const issues = new Set<string>();
         await checkLayout(page, issues, '750×663 split');
         assert.equal(issues.size, 0, [...issues].join('\n'));
 
         // The estimated unfolded viewport: 755×783, and 755×663 once Chrome's bars take their share.
-        for (const [width, height, label] of [[755, 783, 'fold-full'], [755, 663, 'fold-chrome']]) {
+        for (const [width, height, label] of [[755, 783, 'fold-full'], [755, 663, 'fold-chrome']] as const) {
           await page.setViewportSize({ width, height });
-          await page.waitForFunction(() => getComputedStyle(document.querySelector('.pane-list')).display !== 'none', null, { timeout: limit });
+          await page.waitForFunction(() => getComputedStyle(document.querySelector('.pane-list')!).display !== 'none', null, { timeout: limit });
           const real = await state();
           assert.equal(real.workspace, 'grid', `the Pixel 10 Pro Fold does not split at ${label} ${width}×${height}`);
           assert.equal(real.overflow, 0, `${label} ${width}×${height} overflows by ${real.overflow}px`);
-          const realIssues = new Set();
+          const realIssues = new Set<string>();
           await checkLayout(page, realIssues, `${label} ${width}×${height}`);
           assert.equal(realIssues.size, 0, [...realIssues].join('\n'));
           assert.equal(await page.locator('.thread[data-thread-route]').getAttribute('data-thread-route'), route, `the thread changed at ${label}`);
@@ -829,7 +917,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         }
 
         await page.setViewportSize({ width: 749, height: 663 });
-        await page.waitForFunction(() => getComputedStyle(document.querySelector('.pane-list')).display === 'none', null, { timeout: limit });
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('.pane-list')!).display === 'none', null, { timeout: limit });
         assert.equal(await page.locator('.thread[data-thread-route]').getAttribute('data-thread-route'), route, 'closing the split changed the thread');
         assert.equal((await state()).overflow, 0, 'closing the split introduced horizontal overflow');
       } finally {
@@ -843,7 +931,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         await load(page);
         await waitFor(page.locator('.overview'));
         assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), true, 'the cover-screen context is not coarse');
-        const issues = new Set();
+        const issues = new Set<string>();
         await checkLayout(page, issues, '444×970 cover overview');
         const fold = await gateFold(page, ['How many days should we keep the old checkout data?']);
         const gate = fold.rows[0];
@@ -863,7 +951,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         await page.locator(readySelector(ids[1].replace('overview-link-', ''))).click();
         await waitFor(page.locator('.thread[data-thread-route]'));
         assert.equal(await page.locator('.pane-list').isVisible(), false, 'the cover screen shows the split rail');
-        const thread = new Set();
+        const thread = new Set<string>();
         await checkLayout(page, thread, '444×970 cover thread');
         assert.equal(thread.size, 0, [...thread].join('\n'));
         await shoot(page, 'thread-444x970-light', false);
@@ -877,7 +965,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
         await load(page);
         await waitFor(page.locator('.overview'));
         assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), true, 'the touch context is not coarse');
-        const issues = new Set();
+        const issues = new Set<string>();
         await checkLayout(page, issues, '320×568 touch overview');
         const fold = await gateFold(page, ['How many days should we keep the old checkout data?']);
         const gate = fold.rows[0];

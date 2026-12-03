@@ -2,7 +2,7 @@
 // check is rethrown with its own name prefixed: the report still says which
 // viewport or interaction broke, without turning one browser session into
 // several tests that each pay the launch cost.
-export async function step(name, check) {
+export async function step(name: string, check: () => unknown | Promise<unknown>): Promise<void> {
   try {
     await check();
   } catch (error) {

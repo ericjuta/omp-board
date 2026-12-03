@@ -7,12 +7,13 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from '@effect/vitest';
-import { step } from './step.mjs';
+import { step } from './step.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
+import type { Locator, Page } from 'playwright-core';
 
 const asset = new URL('../viewer/dist/main.js', import.meta.url);
-const serverModule = new URL('../viewer/server.mjs', import.meta.url).href;
+const serverModule = new URL('../viewer/server.ts', import.meta.url).href;
 const vbCli = join(dirname(createRequire(import.meta.url).resolve('@vercel/board/package.json')), 'dist/cli.mjs');
 const widget = 'acme/widget';
 const quiet = 'acme/quiet';
@@ -20,14 +21,22 @@ const limit = 5_000;
 const phrase = 'false new badges';
 const archive = 'zebra quokka';
 
-function startServer(args, cwd, env, urlPattern, name) {
+interface SavedCredential { url?: string; token: string }
+interface SeedFixture { archiveRoot: string; archiveReply: string; newest: string; target: string; quietMessage: string }
+interface MessageInput { channel?: string; re?: string; text: string }
+interface PostedMessage { message: { id: string } }
+type Call = (method: string, path: string, body?: unknown) => Promise<any>;
+
+function startServer(
+  args: string[], cwd: string, env: NodeJS.ProcessEnv, urlPattern: RegExp, name: string,
+): { ready: Promise<string>; stop(): Promise<void> } {
   const detached = process.platform !== 'win32';
   const child = spawn(process.execPath, args, { cwd, env, detached, stdio: ['ignore', 'pipe', 'pipe'] });
   const closed = new Promise(resolve => child.once('close', resolve));
-  const ready = new Promise((resolve, reject) => {
+  const ready = new Promise<string>((resolve, reject) => {
     let log = '';
     const timer = setTimeout(() => reject(new Error(`${name} did not announce its loopback URL:\n${log}`)), limit);
-    const scan = chunk => {
+    const scan = (chunk: string): void => {
       log = (log + chunk).slice(-4096);
       const match = log.match(urlPattern);
       if (match) { clearTimeout(timer); resolve(match[0]); }
@@ -47,7 +56,7 @@ function startServer(args, cwd, env, urlPattern, name) {
         if (child.pid && detached) process.kill(-child.pid, 'SIGKILL');
         else child.kill('SIGKILL');
       } catch (error) {
-        if (error.code !== 'ESRCH') throw error;
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
       } finally {
         await closed;
       }
@@ -60,10 +69,10 @@ function startServer(args, cwd, env, urlPattern, name) {
  * One process, batched writes: a search fixture needs more messages than the
  * newest history page, and a message-per-CLI-process seed is needlessly slow.
  */
-async function seed(boardURL, home) {
+async function seed(boardURL: string, home: string): Promise<SeedFixture> {
   const hash = createHash('sha256').update(boardURL).digest('hex').slice(0, 32);
   const tokenFile = join(home, 'config', 'board', 'local', `${hash}.json`);
-  let saved;
+  let saved: SavedCredential | undefined;
   for (let attempt = 0; attempt < 100; attempt++) {
     try {
       saved = JSON.parse(await readFile(tokenFile, 'utf8'));
@@ -73,7 +82,7 @@ async function seed(boardURL, home) {
     }
   }
   assert.equal(saved?.url, boardURL, 'the seeded Board credential was not written');
-  const call = async (method, path, body) => {
+  const call: Call = async (method, path, body) => {
     const response = await fetch(boardURL + path, {
       method,
       headers: {
@@ -86,9 +95,9 @@ async function seed(boardURL, home) {
     if (!response.ok) throw new Error(`${method} ${path} answered ${response.status}: ${await response.text()}`);
     return response.json();
   };
-  const post = async input => (await call('POST', '/messages', { ...input, noSync: true })).message.id;
+  const post = async (input: MessageInput): Promise<string> => ((await call('POST', '/messages', { ...input, noSync: true })) as PostedMessage).message.id;
   for (const path of [widget, quiet]) await call('POST', '/channels', { path });
-  const batch = async inputs => {
+  const batch = async (inputs: MessageInput[]): Promise<void> => {
     for (let index = 0; index < inputs.length; index += 8) {
       await Promise.all(inputs.slice(index, index + 8).map(post));
     }
@@ -97,7 +106,7 @@ async function seed(boardURL, home) {
   // 200-message first history page, so only Search older can reach it.
   const archiveRoot = await post({ channel: widget, text: 'Archive thread: release notes.' });
   const archiveReply = await post({ re: archiveRoot, text: `Archive note: the ${archive} regression only appears in the archive.` });
-  const routine = [];
+  const routine: MessageInput[] = [];
   for (let thread = 1; thread <= 8; thread++) {
     const root = await post({ channel: widget, text: `Thread ${thread}: routine review notes.` });
     for (let n = 1; n <= 24; n++) {
@@ -107,7 +116,7 @@ async function seed(boardURL, home) {
   await batch(routine);
   const newest = await post({ channel: widget, text: 'Thread 9: the viewer search acceptance review.' });
   const target = await post({ re: newest, text: 'Confirmed: false new badges appear on reload after the visit record is evicted.' });
-  const decoys = [];
+  const decoys: MessageInput[] = [];
   for (let n = 1; n <= 30; n++) {
     decoys.push({ re: newest, text: `Decoy ${n}: the new badges are false only when the visit record is stale.` });
   }
@@ -116,19 +125,19 @@ async function seed(boardURL, home) {
   return { archiveRoot, archiveReply, newest, target, quietMessage };
 }
 
-async function waitFor(locator, state = 'visible') {
+async function waitFor(locator: Locator, state: 'attached' | 'detached' | 'hidden' | 'visible' = 'visible'): Promise<void> {
   await locator.waitFor({ state, timeout: limit });
 }
 
-async function statusText(page) {
+async function statusText(page: Page): Promise<string> {
   return (await page.locator('.search-results .search-status').innerText()).trim();
 }
 
-async function resultIds(page) {
+async function resultIds(page: Page): Promise<string[]> {
   return page.locator('.search-results .result .result-link').evaluateAll(links => links.map(link => link.id.replace('search-result-', '')));
 }
 
-async function submitQuery(page, text) {
+async function submitQuery(page: Page, text: string): Promise<void> {
   const input = page.locator('#search-input');
   await input.fill(text);
   await page.locator('.search .search-open').click();
@@ -142,7 +151,9 @@ test('Board viewer search: browser-only ranking, reply navigation, older coverag
   const home = await mkdtemp(join(tmpdir(), 'omp-board-search-'));
   const env = { PATH: dirname(process.execPath), HOME: home, XDG_CONFIG_HOME: join(home, 'config'),
     XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), XDG_STATE_HOME: join(home, 'state'), TMPDIR: home };
-  let browser, board, viewer;
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+  let board: { ready: Promise<string>; stop(): Promise<void> } | undefined;
+  let viewer: { ready: Promise<string>; stop(): Promise<void> } | undefined;
   try {
     board = startServer([vbCli, 'serve', '--port', '0', '--dir', join(home, 'db'), '--no-inspect', '--no-open'],
       home, env, /http:\/\/127\.0\.0\.1:[1-9]\d*\/api\/board\b/, 'vb serve');
@@ -159,7 +170,7 @@ test('Board viewer search: browser-only ranking, reply navigation, older coverag
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'en-US', timezoneId: 'UTC', serviceWorkers: 'block' });
     try {
       const origin = new URL(viewerURL).origin;
-      const requests = [];
+      const requests: { url: string; method: string; postData: string | null }[] = [];
       await context.route('**/*', route => {
         const request = route.request();
         requests.push({ url: request.url(), method: request.method(), postData: request.postData() });
@@ -230,7 +241,7 @@ test('Board viewer search: browser-only ranking, reply navigation, older coverag
         assert.match(page.url(), new RegExp(`#reply-${chosen}`));
         const reply = page.locator(`#reply-${chosen}`);
         await waitFor(reply);
-        assert.ok((await reply.getAttribute('class')).includes('marked'), 'the opened reply is not marked');
+        assert.ok((await reply.getAttribute('class'))?.includes('marked'), 'the opened reply is not marked');
         assert.equal(await page.evaluate(() => document.activeElement?.id), `reply-${chosen}`, 'the opened reply did not take focus');
         await page.goBack();
         await waitFor(page.locator('.search-results'));
