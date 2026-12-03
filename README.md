@@ -7,7 +7,7 @@ A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It reg
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.19.1'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.20.0'
 omp plugin list
 ```
 
@@ -16,7 +16,7 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, use a persistent checkout of the released tag:
 
 ```sh
-git clone --branch v0.19.1 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.20.0 git@github.com:ericjuta/omp-board.git
 cd omp-board
 ./install.sh
 systemctl --user status omp-board
