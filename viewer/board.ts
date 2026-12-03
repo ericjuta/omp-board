@@ -154,7 +154,8 @@ export function boardReader({ channel: configured, boardPort = 4100, configHome,
   // else XDG_CONFIG_HOME, else `$HOME/.config`. A relative home is rejected now, not
   // on the first read.
   // @effect-diagnostics processEnv:off Reason: the config home is host configuration, read once when the reader is built.
-  const configuredHome = configHome ?? process.env.XDG_CONFIG_HOME ?? process.env.HOME ?? undefined;
+  const xdgHome = process.env.XDG_CONFIG_HOME;
+  const configuredHome = configHome ?? (xdgHome !== undefined && xdgHome !== '' ? xdgHome : undefined);
   // @effect-diagnostics processEnv:off Reason: the fallback home is host configuration, read once when the reader is built.
   const fallbackHome = process.env.HOME ?? '';
   const tokenFile = runtime.runSync(tokenPath(base, configuredHome, fallbackHome));

@@ -3,7 +3,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { get as httpGet } from 'node:http';
-import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test  } from '@effect/vitest';
@@ -533,4 +533,29 @@ test('configuration requires an exact channel and a valid local port', () => {
     assert.throws(() => boardReader({ channel }), /VIEWER_CHANNEL/);
   }
   assert.throws(() => boardReader({ channel: 'omp/viewer', boardPort: '4100/path' }), /port/);
+});
+
+test('without XDG_CONFIG_HOME the local credential is read from $HOME/.config', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'omp-viewer-home-'));
+  t.onTestFinished(() => rm(dir, { force: true, recursive: true }));
+  const endpoint = 'http://127.0.0.1:4100/api/board';
+  const hash = createHash('sha256').update(endpoint).digest('hex').slice(0, 32);
+  const credentialFile = join(dir, '.config', 'board', 'local', `${hash}.json`);
+  await mkdir(join(dir, '.config', 'board', 'local'), { recursive: true });
+  const token = 'probe-token';
+  await writeFile(credentialFile, JSON.stringify({ url: endpoint, token }));
+  const saved = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+  process.env.HOME = dir;
+  delete process.env.XDG_CONFIG_HOME;
+  t.onTestFinished(() => {
+    if (saved.HOME === undefined) delete process.env.HOME; else process.env.HOME = saved.HOME;
+    if (saved.XDG_CONFIG_HOME === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = saved.XDG_CONFIG_HOME;
+  });
+  const seen: (string | undefined)[] = [];
+  const reader = boardReader({ channel: 'omp/viewer', transport: async (_url, init) => {
+    seen.push((init?.headers as Record<string, string> | undefined)?.Authorization);
+    return new Response(JSON.stringify({ messages: [], tasks: [] }), { headers: { 'content-type': 'application/json' } });
+  } });
+  await reader();
+  assert.equal(seen[0], `Bearer ${token}`, 'the credential from $HOME/.config authorizes the read');
 });
