@@ -28,27 +28,27 @@ function fake(overrides: Partial<Claim> = {}) {
 }
 
 test('no ready work does not launch; one claim makes one worker and one completion', async () => {
-  assert.equal(await dispatchOnce(async () => null, async () => assert.fail(), signal()), 'idle');
+  assert.equal(await dispatchOnce({ claimNext: async () => null, run: async () => assert.fail(), shutdown: signal() }), 'idle');
   const { events, claimNext } = fake();
-  assert.equal(await dispatchOnce(claimNext, async (job, _stop, budget) => {
+  assert.equal(await dispatchOnce({ claimNext, run: async (job, _stop, budget) => {
     events.push('run');
     assert.deepEqual(job, { id: '42', text: '$(not a command)' });
     assert.ok(budget <= 30_000);
     return 'ok';
-  }, signal()), 'completed');
+  }, shutdown: signal() }), 'completed');
   assert.deepEqual(events, ['run', 'complete']);
 });
 
 test('failures and timeouts are terminal; stale and oversized claims cannot launch', async () => {
   for (const outcome of ['failed', 'timeout'] as const) {
     const { events, claimNext } = fake();
-    assert.equal(await dispatchOnce(claimNext, async () => outcome, signal()), 'failed');
+    assert.equal(await dispatchOnce({ claimNext, run: async () => outcome, shutdown: signal() }), 'failed');
     assert.deepEqual(events, ['fail']);
   }
   const stale = fake({ until: Date.now() + 100 });
-  assert.equal(await dispatchOnce(stale.claimNext, async () => assert.fail(), signal()), 'released');
+  assert.equal(await dispatchOnce({ claimNext: stale.claimNext, run: async () => assert.fail(), shutdown: signal() }), 'released');
   const large = fake({ job: { id: '42', text: '☃'.repeat(3000) } });
-  assert.equal(await dispatchOnce(large.claimNext, async () => assert.fail(), signal()), 'failed');
+  assert.equal(await dispatchOnce({ claimNext: large.claimNext, run: async () => assert.fail(), shutdown: signal() }), 'failed');
   assert.deepEqual(large.events, ['fail']);
 });
 
@@ -58,11 +58,11 @@ test('renewal is serialized with settlement; loss aborts work without a stale wr
     if (++renewals === 2) throw new Error('claim lost');
     return Date.now() + 60_000;
   } });
-  assert.equal(await dispatchOnce(claimNext, async (_job, stop) => {
+  assert.equal(await dispatchOnce({ claimNext, run: async (_job, stop) => {
     await once(stop, 'abort');
     events.push('stopped');
     return 'ok'; // even a worker that reports success cannot settle a lost claim
-  }, signal(), 5), 'lost');
+  }, shutdown: signal(), heartbeatMs: 5 }), 'lost');
   assert.equal(renewals, 2);
   assert.deepEqual(events, ['stopped']);
 });
@@ -70,17 +70,17 @@ test('renewal is serialized with settlement; loss aborts work without a stale wr
 test('shutdown waits for worker stop before release; settlement errors are not retried', async () => {
   const stop = new AbortController();
   const { events, claimNext } = fake();
-  assert.equal(await dispatchOnce(claimNext, async (_job, workerSignal) => {
+  assert.equal(await dispatchOnce({ claimNext, run: async (_job, workerSignal) => {
     stop.abort();
     assert.ok(workerSignal.aborted);
     await delay(5);
     events.push('exited');
     return 'stopped';
-  }, stop.signal), 'released');
+  }, shutdown: stop.signal }), 'released');
   assert.deepEqual(events, ['exited', 'release']);
   let attempts = 0;
   const uncertain = fake({ async settle() { attempts++; throw new Error('disconnected'); } });
-  await assert.rejects(dispatchOnce(uncertain.claimNext, async () => 'ok', signal()), /disconnected/);
+  await assert.rejects(dispatchOnce({ claimNext: uncertain.claimNext, run: async () => 'ok', shutdown: signal() }), /disconnected/);
   assert.equal(attempts, 1);
 });
 
@@ -204,7 +204,7 @@ exit 3
   // A dispatch whose budget runs out stops the launch through its signal; the report must survive that.
   reports.length = 0;
   const { events, claimNext } = fake({ job: { id: '42', text: 'slow' }, until: Date.now() + 6500 });
-  assert.equal(await dispatchOnce(claimNext, run, signal()), 'failed');
+  assert.equal(await dispatchOnce({ claimNext, run, shutdown: signal() }), 'failed');
   assert.deepEqual(events, ['fail']);
   assert.deepEqual(reports, [['worker', 'killed by SIGKILL\nstarted']]);
 });
@@ -254,7 +254,7 @@ test('real disposable Board: opt-in label, atomic claim, renewal, completion and
   const claim = claims.find(x => x)!;
   assert.equal(claim.job.text, 'eligible');
   await claim.renew();
-  assert.equal(await dispatchOnce(async () => claim, async () => 'ok', signal()), 'completed');
+  assert.equal(await dispatchOnce({ claimNext: async () => claim, run: async () => 'ok', shutdown: signal() }), 'completed');
   assert.equal(await next(signal()), null);
   await assert.rejects(claim.settle('release'), /409/);
 

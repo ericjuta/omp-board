@@ -24,6 +24,7 @@
           "effect/FileSystem",
           "effect/crypto",
           "@effect/platform-node",
+          "@effect/platform-node-shared/NodeCrypto",
           "effect/PlatformError"
         ],
         "allowedExperimentalApis": [
@@ -32,6 +33,7 @@
           "effect/FileSystem",
           "effect/crypto",
           "@effect/platform-node",
+          "@effect/platform-node-shared/NodeCrypto",
           "effect/PlatformError"
         ],
         "diagnosticSeverity": {

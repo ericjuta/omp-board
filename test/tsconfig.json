@@ -1,7 +1,9 @@
 {
   "extends": "../tsconfig.json",
   "include": [
-    "*.ts"
+    "*.ts",
+    "../dispatcher/*.test.ts",
+    "../publisher/*.test.ts"
   ],
   "compilerOptions": {
     "plugins": []
