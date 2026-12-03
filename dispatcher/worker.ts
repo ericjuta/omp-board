@@ -2,11 +2,18 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
+import type { Readable, Writable } from 'node:stream';
 
 export const runtimeMs = 30_000;
 export const maxTaskBytes = 8192;
 export type Job = { id: string; text: string };
 export type Outcome = 'ok' | 'failed' | 'timeout' | 'stopped';
+// Receives why a launch failed or timed out: its exit status, then the last
+// stderrBytes of sandbox stderr reduced to printable ASCII. A 'preflight' report
+// comes from the sandbox tooling alone; a 'worker' report is untrusted worker
+// output and may quote task text, so it must never reach Board or a shared log.
+export type Diagnose = (source: 'preflight' | 'worker', detail: string) => void;
+const stderrBytes = 2048;
 
 // Classic BPF over seccomp_data. Kill on unexpected ABI (including compat and
 // x32); return EPERM for socket creation and io_uring (which can create sockets
@@ -40,7 +47,7 @@ function socketFilter(): Buffer<ArrayBuffer> {
   return filter;
 }
 
-function launch(executable: string, input: string, signal: AbortSignal, deadline: number, probe = false): Promise<Outcome> {
+function launch(executable: string, input: string, signal: AbortSignal, deadline: number, probe: boolean, diagnose?: (detail: string) => void): Promise<Outcome> {
   if (signal.aborted) return Promise.resolve('stopped');
   const filter = socketFilter();
   const args = [
@@ -64,31 +71,47 @@ function launch(executable: string, input: string, signal: AbortSignal, deadline
     '--nofile=128:128', '--fsize=8388608:8388608', '--core=0:0', '--', probe ? '/usr/bin/true' : '/worker',
   ];
   return new Promise(resolve => {
-    const child = spawn('/usr/bin/bwrap', args, { cwd: '/', env: {}, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+    const child = spawn('/usr/bin/bwrap', args, { cwd: '/', env: {}, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+    const [stderr, filterFd, jobFd] = child.stdio.slice(2) as [Readable, Writable, Writable];
     let outcome: Outcome | undefined;
+    let cause = '';
+    let tail: Buffer = Buffer.alloc(0);
+    // Always drain stderr so a noisy worker cannot block on the pipe; keep only the tail.
+    stderr.on('data', (chunk: Buffer) => {
+      tail = chunk.length >= stderrBytes ? chunk.subarray(-stderrBytes) : Buffer.concat([tail, chunk]).subarray(-stderrBytes);
+    });
     const stop = (reason: Outcome) => { outcome ??= reason; child.kill('SIGKILL'); };
     const abort = () => stop('stopped');
     const timer = setTimeout(() => stop('timeout'), deadline);
     signal.addEventListener('abort', abort, { once: true });
-    child.on('error', () => { outcome ??= 'failed'; });
-    child.on('close', code => {
+    child.on('error', error => {
+      outcome ??= 'failed';
+      cause = `cannot start bwrap: ${(error as NodeJS.ErrnoException).code ?? 'unknown'}`;
+    });
+    child.on('close', (code, killedBy) => {
       clearTimeout(timer);
       signal.removeEventListener('abort', abort);
-      resolve(outcome ?? (code === 0 ? 'ok' : 'failed'));
+      const result = outcome ?? (code === 0 ? 'ok' : 'failed');
+      if (diagnose && (result === 'failed' || result === 'timeout')) {
+        // latin1 maps one byte to one character, so the printable-ASCII filter
+        // leaves no terminal escape and no split multi-byte sequence behind.
+        const text = tail.toString('latin1').replace(/[^\x20-\x7e\n]/g, '?');
+        diagnose(`${cause || (code === null ? `killed by ${killedBy}` : `exit ${code}`)}\n${text}`.trimEnd());
+      }
+      resolve(result);
     });
     // An early exit can close either pipe before the write completes.
-    const [filterFd, jobFd] = child.stdio.slice(3) as import('node:stream').Writable[];
     for (const pipe of [filterFd, jobFd]) pipe.on('error', () => stop('failed'));
     filterFd.end(filter);
     jobFd.end(input);
   });
 }
 
-export async function prepareWorker(executable: string, signal: AbortSignal) {
+export async function prepareWorker(executable: string, signal: AbortSignal, diagnose?: Diagnose) {
   if (process.getuid?.() === 0 || !isAbsolute(executable)) throw new Error('Run as a non-root user with an absolute worker path.');
   const file = await stat(executable);
   if (!file.isFile() || !(file.mode & 0o111) || file.mode & 0o6000) throw new Error('Worker must be a regular, non-setuid executable.');
-  if (await launch(executable, '', signal, 3000, true) !== 'ok') {
+  if (await launch(executable, '', signal, 3000, true, diagnose && (detail => diagnose('preflight', detail))) !== 'ok') {
     let hint = '';
     try {
       if (readFileSync('/proc/sys/kernel/apparmor_restrict_unprivileged_userns', 'utf8').trim() === '1') {
@@ -97,8 +120,9 @@ export async function prepareWorker(executable: string, signal: AbortSignal) {
     } catch { /* unknown host */ }
     throw new Error('Sandbox preflight failed.' + hint);
   }
+  const report = diagnose && ((detail: string) => diagnose('worker', detail));
   return (job: Job, stop: AbortSignal, timeout = runtimeMs) => {
     if (!/^\d{1,16}$/.test(job.id) || Buffer.byteLength(job.text) > maxTaskBytes) throw new Error('Invalid worker input.');
-    return launch(executable, JSON.stringify({ id: job.id, text: job.text }) + '\n', stop, Math.min(timeout, runtimeMs));
+    return launch(executable, JSON.stringify({ id: job.id, text: job.text }) + '\n', stop, Math.min(timeout, runtimeMs), false, report);
   };
 }

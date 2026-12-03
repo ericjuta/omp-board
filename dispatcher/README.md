@@ -85,7 +85,12 @@ There is no polling service or automatic retry. To disable, stop invoking it;
   `id` and `text` (maximum 8 KiB of UTF-8 text). Treat text as data, never as
   shell code or authority. Board data cannot select the executable, arguments,
   mounts, or environment. Exit 0 completes; any other outcome fails the task.
-  stdout/stderr are discarded; only fixed supervisor-authored notes go to Board.
+  stdout is discarded. The supervisor keeps the last 2 KiB of stderr in memory,
+  reduced to printable ASCII, for a failed or timed-out launch. `dispatcher/run`
+  prints that only for the sandbox preflight, which runs no worker code, so a
+  host that cannot sandbox says why. Worker stderr goes only to a caller that
+  passes `prepareWorker` a diagnostics hook (the tests do); treat it as
+  untrusted. None of it reaches Board: only fixed supervisor-authored notes do.
 - **Isolation:** fresh network, user, PID and other namespaces; no capabilities
   or nested user namespaces; seccomp blocks socket creation (including Unix
   and IP sockets) and `io_uring_setup`. Descriptors the supervisor holds open

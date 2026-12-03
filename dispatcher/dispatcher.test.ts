@@ -166,8 +166,10 @@ if job['text'] == 'hang':
     time.sleep(60)
 assert job['text'] == 'literal $()'
 `, { mode: 0o700 });
-  const run = await prepareWorker(path, signal());
-  assert.equal(await run({ id: '42', text: 'literal $()' }, signal()), 'ok');
+  const reports: string[] = [];
+  const run = await prepareWorker(path, signal(), (source, detail) => reports.push(`${source}: ${detail}`))
+    .catch(error => assert.fail(`${error}\n${reports.join('\n')}`));
+  assert.equal(await run({ id: '42', text: 'literal $()' }, signal()), 'ok', reports.join('\n'));
   assert.equal(await run({ id: '42', text: 'hang' }, signal(), 250), 'timeout');
   const stop = new AbortController();
   const result = run({ id: '42', text: 'hang' }, stop.signal);
@@ -179,6 +181,26 @@ assert job['text'] == 'literal $()'
   for (let i = 0; i < 50 && (live = await liveWorkers()) !== 0; i++) await delay(20);
   assert.equal(live, 0, 'no live descendant remains after cancellation');
   assert.equal(await readFile(secret, 'utf8'), 'secret-canary');
+});
+
+test('real sandbox: a failed worker reports a bounded, printable stderr tail', { timeout: 10_000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'omp-worker-test-'));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'worker');
+  // 5,000 filler bytes, then 21 bytes holding a terminal escape and a two-byte character.
+  await writeFile(path, `#!/bin/sh
+IFS= read -r job
+case "$job" in *quiet*) exit 0 ;; esac
+head -c 5000 /dev/zero | tr '\\0' x >&2
+printf '\\033[31mcaf\\303\\251 last-line\\n' >&2
+exit 3
+`, { mode: 0o700 });
+  const reports: [string, string][] = [];
+  const run = await prepareWorker(path, signal(), (source, detail) => reports.push([source, detail]));
+  assert.equal(await run({ id: '42', text: 'quiet' }, signal()), 'ok');
+  assert.deepEqual(reports, []);
+  assert.equal(await run({ id: '42', text: 'loud' }, signal()), 'failed');
+  assert.deepEqual(reports, [['worker', 'exit 3\n' + 'x'.repeat(2048 - 21) + '?[31mcaf?? last-line']]);
 });
 
 test('entrypoint is opt-in and honors an already-held host lock', async t => {

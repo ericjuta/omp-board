@@ -17,7 +17,11 @@ async function main() {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   try {
-    const run = await prepareWorker(worker, shutdown.signal);
+    // The preflight runs /usr/bin/true, so its report is sandbox tooling output
+    // and names why the host cannot sandbox. Worker reports stay unprinted.
+    const run = await prepareWorker(worker, shutdown.signal, (source, detail) => {
+      if (source === 'preflight') console.error(`Sandbox preflight: ${detail}`);
+    });
     const xdg = process.env.XDG_CONFIG_HOME;
     const config = xdg && isAbsolute(xdg) ? xdg : join(homedir(), '.config');
     const key = createHash('sha256').update(endpoint).digest('hex').slice(0, 32);
