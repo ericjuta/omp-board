@@ -136,6 +136,8 @@ curl -fsS http://127.0.0.1:4101/api/live
 
 `viewer/server.ts` and `viewer/serve-socket.ts` are TypeScript run directly by Node's type stripping: there is no build step for the server, so the service needs Node 22.18 or newer. Use annotations only (no `enum`, `namespace` or parameter properties) and import types with `import type`.
 
+The server is split by concern: `wire.ts` holds the wire types and the projection, `pages.ts` assembles snapshots, threads and history, `routes.ts` owns the route table, query validation and the security headers, `board.ts` is the credential-bearing read adapter, `tags.ts` resolves a tailnet address to node tags, and `server.ts` keeps the `node:http` listener the suites bind to. Platform work runs on one `ManagedRuntime`; `vp run types:viewer` type-checks all of it under the same every-diagnostic-at-error Effect gate as the rest of the repository.
+
 ## Test locally
 
 From the repository root, install the pinned Board CLI with `npm ci`. Then run:

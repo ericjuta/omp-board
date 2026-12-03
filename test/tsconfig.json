@@ -3,7 +3,9 @@
   "include": [
     "*.ts",
     "../dispatcher/*.test.ts",
-    "../publisher/*.test.ts"
+    "../publisher/*.test.ts",
+    "../eval/consensus/*.test.ts",
+    "../viewer/*.test.ts"
   ],
   "compilerOptions": {
     "plugins": []

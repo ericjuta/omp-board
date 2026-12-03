@@ -1,9 +1,7 @@
 {
   "extends": "../../tsconfig.json",
   "include": [
-    "*.ts"
-  ],
-  "compilerOptions": {
-    "plugins": []
-  }
+    "consensus.ts",
+    "live.ts"
+  ]
 }

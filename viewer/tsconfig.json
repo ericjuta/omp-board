@@ -1,9 +1,14 @@
 {
   "extends": "../tsconfig.json",
   "include": [
-    "*.ts"
-  ],
-  "compilerOptions": {
-    "plugins": []
-  }
+    "serve-socket.ts",
+    "server.ts",
+    "wire.ts",
+    "errors.ts",
+    "failure.ts",
+    "runtime.ts",
+    "tags.ts",
+    "pages.ts",
+    "routes.ts"
+  ]
 }
