@@ -10,7 +10,10 @@ import {
   HISTORY_TITLE_CACHE,
   HISTORY_WINDOW,
   HISTORY_WINDOWS,
+  isPresenceMessage,
   LIMIT,
+  PRESENCE_LIMIT,
+  presenceOf,
   REPLY_LIMIT,
   SETTLED_LIMIT,
   settledStates,
@@ -20,6 +23,7 @@ import {
   titleOf,
   type HistoryPage,
   type MessagePage,
+  type PresenceEntry,
   type ProjectedMessage,
   type Snapshot,
   type TaskPage,
@@ -179,7 +183,7 @@ export const readHistory = ({ read, channels, titles, channel, before }: History
     const take = (messages: WireMessage[]): boolean => {
       for (let index = messages.length - 1; index >= 0; index--) {
         const message = messages[index];
-        if (message.deleted === true) {
+        if (message.deleted === true || isPresenceMessage(message)) {
           covered = clip(message.id, 128);
           continue;
         }
@@ -315,8 +319,17 @@ export const readSnapshot = ({ read, channels, channel }: SnapshotRead): Effect.
       const y = a.message.version ?? 0;
       return x === y ? 0 : x < y ? -1 : 1;
     });
-    const activity = Arr.reverse(Arr.filter(Arr.takeRight(messages.messages, LIMIT),
+    const channelMessages = Arr.reverse(Arr.filter(Arr.takeRight(messages.messages, LIMIT),
       (message: WireMessage) => message.channel === channel));
+    const presenceByAuthor = new Map<string, PresenceEntry>();
+    for (const message of channelMessages) {
+      const entry = presenceOf(message);
+      if (entry !== undefined && !presenceByAuthor.has(entry.author) && presenceByAuthor.size < PRESENCE_LIMIT) {
+        presenceByAuthor.set(entry.author, entry);
+      }
+    }
+    const presence = [...presenceByAuthor.values()];
+    const activity = Arr.filter(channelMessages, (message: WireMessage) => !isPresenceMessage(message));
     const known = new Set<string>([
       ...Arr.map(activity, (message: WireMessage) => message.id),
       ...Arr.map(queued, (entry: WireEntry) => entry.message.id),
@@ -359,6 +372,7 @@ export const readSnapshot = ({ read, channels, channel }: SnapshotRead): Effect.
       tasks: Arr.map(queued, task),
       settled: Arr.map(Arr.take(ordered, SETTLED_LIMIT), task),
       parents,
+      ...(presence.length > 0 ? { presence } : {}),
       ...(open.tasks.length > LIMIT ? { openCapped: true as const } : {}),
       ...(ordered.length > SETTLED_LIMIT ? { settledCapped: true as const } : {}),
       ...(scanCapped ? { settledPartial: true as const } : {}),

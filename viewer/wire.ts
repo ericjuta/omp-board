@@ -76,6 +76,17 @@ export interface HistoryPage {
   partial: boolean;
 }
 
+/** One self-reported session presence heartbeat. Never names a lease holder. */
+export type PresenceStatus = 'working' | 'idle' | 'done';
+
+export interface PresenceEntry {
+  author: string;
+  status: PresenceStatus;
+  model?: string;
+  at: string;
+  note?: string;
+}
+
 /** A snapshot as the client receives it; tests may supply only the fields they exercise. */
 export interface Snapshot {
   channel?: string;
@@ -85,6 +96,7 @@ export interface Snapshot {
   tasks?: ProjectedMessage[];
   settled?: ProjectedMessage[];
   parents?: ProjectedMessage[];
+  presence?: PresenceEntry[];
   openCapped?: true;
   settledCapped?: true;
   settledPartial?: true;
@@ -134,8 +146,10 @@ export const HISTORY_WINDOWS = 8;
 export const HISTORY_TITLES = 16;
 export const HISTORY_TITLE_CACHE = 512;
 export const MAX_CHANNELS = 20;
+export const PRESENCE_LIMIT = 20;
 export const TAG_REFRESH_MS = 30_000;
-export const views = new Set(['overview', 'queue', 'settled', 'activity']);
+export const views = new Set(['overview', 'queue', 'settled', 'activity', 'stories']);
+export const presenceStatuses = new Set<PresenceStatus>(['working', 'idle', 'done']);
 export const threadId = /^\d{1,128}$/;
 export const goalGroups = Symbol('goal groups');
 /** A read named a message, thread or channel outside the operator's list. */
@@ -165,6 +179,35 @@ export const titleOf = (text: unknown): string => {
 
 // The plugin appends this trailer to a completion result: tier, method, time.
 export const verificationNote = /\[verification: (agent|process|human) \| ([^|\]]{1,200}) \| (\d{4}-\d\d-\d\dT\d\d:\d\dZ)\]$/;
+
+const modelPattern = /^[A-Za-z0-9][A-Za-z0-9_.:\/-]{0,79}$/;
+const defaultPresenceText = /^Presence:\s+(?:working|idle|done)(?:\s+\([^)]+\))?$/;
+
+/** True for dedicated session presence heartbeats, which surface in the rail rather than the activity feed. */
+export const isPresenceMessage = (message: WireMessage): boolean =>
+  message.task === undefined && message.labels?.kind === 'presence';
+
+/** Extract a bounded, self-reported presence record from a heartbeat message; ignores invalid shapes. */
+export function presenceOf(message: WireMessage): PresenceEntry | undefined {
+  if (message.deleted === true || !isPresenceMessage(message)) return undefined;
+  const rawStatus = message.labels?.status;
+  if (typeof rawStatus !== 'string' || !presenceStatuses.has(rawStatus as PresenceStatus)) return undefined;
+  const author = Str.trim(clip(message.author?.name, 160));
+  if (author === '') return undefined;
+  const parsed = typeof message.createdAt === 'string' ? DateTime.make(message.createdAt) : Option.none<DateTime.Utc>();
+  if (Option.isNone(parsed)) return undefined;
+  const rawModel = message.labels?.model;
+  const model = typeof rawModel === 'string' && modelPattern.test(rawModel) ? clip(rawModel, 80) : undefined;
+  const candidate = titleOf(message.text);
+  const note = candidate !== '' && !defaultPresenceText.test(candidate) ? candidate : undefined;
+  return {
+    author,
+    status: rawStatus as PresenceStatus,
+    at: DateTime.formatIso(parsed.value),
+    ...(model === undefined ? {} : { model }),
+    ...(note === undefined ? {} : { note }),
+  };
+}
 
 export interface ProjectOptions {
   replies?: number;

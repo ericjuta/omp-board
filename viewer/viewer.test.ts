@@ -345,7 +345,7 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   assert.deepEqual([second.channel, second.channels, second.messages.map(m => m.text)],
     ['omp/second', [channel, 'omp/second'], ['second channel reply', 'second channel handoff']]);
   for (const path of ['/live', '/live?channel=omp%2Fsecond', '/live?thread=123',
-    ...['overview', 'queue', 'settled', 'activity'].map(view => `/live?view=${view}`),
+    ...['overview', 'queue', 'settled', 'activity', 'stories'].map(view => `/live?view=${view}`),
     `/live?thread=${foreign}&channel=omp%2Fsecond&view=activity`]) {
     assert.equal((await fetch(base + path)).status, 200, path);
   }
@@ -533,6 +533,63 @@ test('configuration requires an exact channel and a valid local port', () => {
     assert.throws(() => boardReader({ channel }), /VIEWER_CHANNEL/);
   }
   assert.throws(() => boardReader({ channel: 'omp/viewer', boardPort: '4100/path' }), /port/);
+});
+
+test('presence heartbeats project latest status and model per author without polluting activity or history', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'omp-viewer-presence-'));
+  t.onTestFinished(() => rm(dir, { force: true, recursive: true }));
+  const endpoint = 'http://127.0.0.1:4100/api/board';
+  const hash = createHash('sha256').update(endpoint).digest('hex').slice(0, 32);
+  await mkdir(join(dir, 'board', 'local'), { recursive: true });
+  await writeFile(join(dir, 'board', 'local', `${hash}.json`), JSON.stringify({ url: endpoint, token: 'test-token' }));
+  const channel = 'omp/presence';
+  const messages = [
+    {
+      id: '10', channel, text: '# Rollout walkthrough\n\nStep 1\n\n---\n\nStep 2',
+      author: { name: 'codex-1' }, createdAt: '2026-12-03T10:00:00Z',
+      labels: { kind: 'explainer' },
+    },
+    {
+      id: '11', channel, text: 'Presence: idle (claude-sonnet-4-5)',
+      author: { name: 'claude-a' }, createdAt: '2026-12-03T10:01:00Z',
+      labels: { kind: 'presence', status: 'idle', model: 'claude-sonnet-4-5' },
+    },
+    {
+      id: '12', channel, text: 'Checking payment webhook retries',
+      author: { name: 'claude-a' }, createdAt: '2026-12-03T10:05:00Z',
+      labels: { kind: 'presence', status: 'working', model: 'claude-sonnet-4-5' },
+    },
+    {
+      id: '13', channel, text: 'Presence: working (--bad-model)',
+      author: { name: 'bad-model-bot' }, createdAt: '2026-12-03T10:06:00Z',
+      labels: { kind: 'presence', status: 'working', model: '--bad-model' },
+    },
+    {
+      id: '14', channel, text: 'Invalid status ignored',
+      author: { name: 'bogus-bot' }, createdAt: '2026-12-03T10:07:00Z',
+      labels: { kind: 'presence', status: 'flying', model: 'gpt-5' },
+    },
+  ];
+  const reader = boardReader({
+    channel,
+    configHome: dir,
+    transport: async url => {
+      const parsed = new URL(String(url));
+      if (parsed.pathname === '/api/board/messages') {
+        return new Response(JSON.stringify({ messages }), { headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ tasks: [] }), { headers: { 'content-type': 'application/json' } });
+    },
+  });
+  const snapshot = await reader();
+  assert.deepEqual(snapshot.messages?.map(m => [m.id, m.labels]), [['10', ['kind=explainer']]],
+    'explainer stays in messages while presence heartbeats stay out of the activity feed');
+  assert.deepEqual(snapshot.presence, [
+    { author: 'bad-model-bot', status: 'working', at: '2026-12-03T10:06:00.000Z' },
+    { author: 'claude-a', status: 'working', at: '2026-12-03T10:05:00.000Z', model: 'claude-sonnet-4-5', note: 'Checking payment webhook retries' },
+  ]);
+  const history = await reader.readHistory?.(channel);
+  assert.deepEqual(history?.documents.map(doc => doc.id), ['10'], 'presence heartbeats do not clutter search history');
 });
 
 test('without XDG_CONFIG_HOME the local credential is read from $HOME/.config', async t => {
