@@ -9,11 +9,11 @@ export const NavigateTo = Command.make("NavigateTo", { args: { url: Schema.Strin
 
 /** Move focus to a rendered control, optionally scrolling it into view first. */
 export const FocusElement = Command.make("FocusElement", {
-  args: { id: Schema.String, scroll: Schema.Boolean }
-}, ({ id, scroll }) => Effect.sync(() => {
+  args: { id: Schema.String, scroll: Schema.Boolean, nearest: Schema.optional(Schema.Boolean) }
+}, ({ id, scroll, nearest }) => Effect.sync(() => {
   const element = document.getElementById(id)
   if (!element) return
-  if (scroll) element.scrollIntoView({ block: "start" })
+  if (scroll) element.scrollIntoView({ block: nearest ? "nearest" : "start" })
   element.focus({ preventScroll: !scroll })
 }))
 
