@@ -42,6 +42,8 @@ test("the open document is the selected reply, or the thread root", () => {
 test("Back names the list it returns to, or the active search results", () => {
   assert.equal(backTo(parse("/live?view=activity"), false), "Back to Activity")
   assert.equal(backTo(parse("/live?view=queue"), false), "Back to Queue")
+  assert.equal(backTo(parse("/live?view=stories"), false), "Back to Stories")
+  assert.equal(href(parse("/live?view=stories")), "/live?view=stories")
   assert.equal(backTo(parse("/live?view=activity"), true), "Back to results")
 })
 

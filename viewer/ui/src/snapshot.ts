@@ -21,6 +21,16 @@ export const Entry = Schema.Struct({
 })
 export type Entry = typeof Entry.Type
 
+/** One self-reported session presence heartbeat. Never names a lease holder. */
+export const Presence = Schema.Struct({
+  author: Schema.String,
+  status: Schema.Literals(["working", "idle", "done"]),
+  model: Schema.optional(Schema.String),
+  at: Schema.String,
+  note: Schema.optional(Schema.String)
+})
+export type Presence = typeof Presence.Type
+
 export const Snapshot = Schema.Struct({
   channel: Schema.String,
   /** Every channel the operator configured, default first. */
@@ -30,6 +40,7 @@ export const Snapshot = Schema.Struct({
   tasks: Schema.Array(Entry),
   settled: Schema.Array(Entry),
   parents: Schema.Array(Entry),
+  presence: Schema.optional(Schema.Array(Presence)),
   openCapped: Schema.optional(Schema.Boolean),
   settledCapped: Schema.optional(Schema.Boolean),
   thread: Schema.optional(Schema.Struct({

@@ -10,10 +10,12 @@ import { agentRail, railRows } from "./agents.ts"
 import { dependencyTree, maxTreeRoot } from "./deptree.ts"
 import type { ChainNode } from "./deptree.ts"
 import type { CardScope } from "./presentation.ts"
-import { captureReadingAnchor, FocusElement, NavigateTo, ReadingAnchor, RecordVisit, RestoreReadingAnchor, RevealDisclosure } from "./viewport.ts"
+import { captureReadingAnchor, FocusElement, NavigateTo, ReadingAnchor, RecordSeenStory, RecordVisit, RestoreReadingAnchor, RevealDisclosure } from "./viewport.ts"
 import { fetchHistory, SearchDocument } from "./history.ts"
 import { rank } from "./search.ts"
 import { markdownDocument, renderMarkdown } from "./markdown.ts"
+import { isStory, markStorySeen, parseStory, seenStoriesOf, seenStoriesStorageKey } from "./stories.ts"
+import type { Story } from "./stories.ts"
 import { style } from "./styles.ts"
 
 /** A built element, as the helpers here return one. */
@@ -35,10 +37,18 @@ const SearchState = Schema.Struct({
 })
 type SearchState = typeof SearchState.Type
 const idleSearch = (): SearchState => ({ query: "", channel: "", phase: "idle", documents: [], before: null, partial: false, pages: 0 })
+const ActiveStory = Schema.Struct({
+  id: Schema.String,
+  step: Schema.Number,
+  returnFocus: Schema.String
+})
 const modelSchema = Schema.Struct({
   route: Route, feed: FeedState, now: Schema.Number, expanded: Schema.Array(Schema.String), channels: Schema.Array(Schema.String), filter: Filter,
   /** The previous visit's per-channel digest, as stored; never rewritten during this visit. */
   visits: Schema.String,
+  /** Per-channel seen explainer IDs stored in this browser so the viewer stays strictly GET-only. */
+  seenStories: Schema.String,
+  story: Schema.optional(ActiveStory),
   query: Schema.String,
   search: SearchState,
   searchHint: Schema.optional(Schema.String)
@@ -46,6 +56,7 @@ const modelSchema = Schema.Struct({
 
 const Msg = UiSchema.TaggedEnum({
   Navigated: { route: Route }, Received: { feed: FeedState, anchor: Schema.optional(ReadingAnchor) }, Tick: { now: Schema.Number }, Toggle: { key: Schema.String, button: Schema.String }, Filtered: { value: Filter },
+  StoryOpened: { id: Schema.String, trigger: Schema.String }, StoryStepped: { delta: Schema.Number }, StoryClosed: {},
   QueryTyped: { value: Schema.String }, QuerySubmitted: {},
   SearchLoaded: { query: Schema.String, documents: Schema.Array(SearchDocument), before: Schema.NullOr(Schema.String), partial: Schema.Boolean, append: Schema.Boolean },
   SearchFailed: { query: Schema.String, problem: Schema.String },
@@ -304,14 +315,22 @@ const cappedScan = (h: Html.H<Message>, snapshot: Snapshot) => snapshot.settledP
 const cappedOutcomes = (h: Html.H<Message>, snapshot: Snapshot) => snapshot.settledCapped
   ? h.p.class(style("caption")).children("Showing 10 recent outcomes. More were found.") : null
 
+function presenceLabel(status: "working" | "idle" | "done", stale?: boolean): string {
+  if (status === "working") return stale ? "Idle (stale)" : "Working"
+  return status === "idle" ? "Idle" : "Done"
+}
+
 /**
  * Who is running and what is in flight, from the one channel's snapshot the page holds.
  * The Board publishes no lease holder, so a claim is named by its task and author; the
- * agent list is the authors of the fetched activity, newest first. Both are bounded.
+ * agent list combines fetched activity authors with optional self-reported presence
+ * heartbeats (status and model). Both lists are bounded.
  */
 function running(h: Html.H<Message>, ctx: Context, snapshot: Snapshot) {
   const entries = [...new Map([...snapshot.tasks, ...snapshot.settled, ...snapshot.messages].map(entry => [entry.id, entry])).values()]
-  const rail = agentRail(entries, ctx.now)
+  const presence = snapshot.presence ?? []
+  const rail = agentRail(entries, ctx.now, presence)
+  const hasPresence = rail.agents.some(row => row.status !== undefined)
   const messageCount = snapshot.messages.length
   const claim = (row: (typeof rail.claims)[number]) => h.li.key(row.id).class(style("running-row")).children(
     h.a.attr("data-route", "").attr("href", openHref(ctx, row.id)).id(`running-lease-${row.id}`)
@@ -321,16 +340,36 @@ function running(h: Html.H<Message>, ctx: Context, snapshot: Snapshot) {
       row.author ? `Opened by ${row.author}` : "Author not reported",
       row.secondsLeft === undefined ? "" : row.secondsLeft === 0 ? " · lease time elapsed" : ` · ${duration(row.secondsLeft)} left`)
   )
-  const agent = (row: (typeof rail.agents)[number]) => h.li.key(row.name).class(style("running-row")).children(
-    h.p.class(style("running-name")).children(row.name),
-    h.p.class(style("caption")).children(h.time.class(style("mono")).attr("datetime", row.lastAt).attr("title", row.lastAt)
-      .children(absoluteTime.format(new Date(row.lastAt))), ` · ${ago(ctx.now, row.lastAt)}`,
-      ` · ${row.messages} ${row.messages === 1 ? "message" : "messages"}`)
-  )
+  const agent = (row: (typeof rail.agents)[number]) => {
+    const live = row.status === "working" && !row.stale
+    return h.li.key(row.name).class(style("running-row")).children(
+      h.div.class(style("running-agent-head")).children(
+        h.span.class(style("running-name")).children(row.name),
+        row.status
+          ? h.span.class(style("presence-badge", live ? "presence-live" : "")).children(
+              h.span.attr("aria-hidden", "true").class(style(
+                "presence-dot",
+                live ? "presence-dot-working" : row.status === "done" ? "presence-dot-done" : ""
+              )),
+              presenceLabel(row.status, row.stale)
+            )
+          : null
+      ),
+      row.model ? h.p.class(style("mono running-model")).children(row.model) : null,
+      row.note ? h.p.class(style("running-note")).children(row.note) : null,
+      h.p.class(style("caption")).children(
+        h.time.class(style("mono")).attr("datetime", row.lastAt).attr("title", row.lastAt)
+          .children(absoluteTime.format(new Date(row.lastAt))),
+        ` · ${ago(ctx.now, row.lastAt)}`,
+        row.messages > 0 ? ` · ${row.messages} ${row.messages === 1 ? "message" : "messages"}` : " · heartbeat"
+      )
+    )
+  }
   return h.section.class(style("running")).attr("aria-labelledby", "running-heading").children(
     h.header.class(style("section-heading")).children(
       h.h3.id("running-heading").children("Running now"),
       h.p.class(style("caption")).children(`This channel: ${rail.leases} ${rail.leases === 1 ? "lease" : "leases"}, ${rail.active} ${rail.active === 1 ? "person writing" : "people writing"} across the latest ${messageCount} ${messageCount === 1 ? "message" : "messages"}. The Board does not publish lease holders.`,
+        hasPresence ? " Presence heartbeats are self-reported and expire after 15m." : null,
         snapshot.openCapped ? " Lease counts cover only the 50 oldest open tasks." : null)
     ),
     rail.quiet ? h.p.class(style("empty")).children("Nothing leased and no recent activity in this channel.")
@@ -341,8 +380,8 @@ function running(h: Html.H<Message>, ctx: Context, snapshot: Snapshot) {
             : h.p.class(style("empty")).children("Nothing leased here."),
           rail.moreClaims ? h.p.class(style("caption")).children(`Showing ${railRows} of ${rail.leases} leases.`,
             snapshot.openCapped ? " Lease counts cover only the 50 oldest open tasks; the Queue lists every open task." : " The Queue lists every open task.") : null),
-        h.section.class(style("running-column")).attr("aria-label", "Recent authors").children(
-          h.h4.class(style("running-column-title")).children("Recent authors"),
+        h.section.class(style("running-column")).attr("aria-label", hasPresence ? "Sessions and recent authors" : "Recent authors").children(
+          h.h4.class(style("running-column-title")).children(hasPresence ? "Sessions & authors" : "Recent authors"),
           rail.agents.length ? h.ul.class(style("running-list")).children(rail.agents.map(agent))
             : h.p.class(style("empty")).children("No messages in the latest activity."),
           rail.moreAgents ? h.p.class(style("caption")).children(`Showing ${railRows} of ${rail.active} authors. Activity lists every fetched message.`) : null)
@@ -350,12 +389,141 @@ function running(h: Html.H<Message>, ctx: Context, snapshot: Snapshot) {
   )
 }
 
-function overview(h: Html.H<Message>, ctx: Context, snapshot: Snapshot) {
+function storiesStrip(h: Html.H<Message>, ctx: Context, unwatched: ReadonlyArray<Story>, total: number) {
+  if (!unwatched.length) return null
+  return h.section.class(style("stories-strip")).attr("aria-labelledby", "stories-strip-heading").children(
+    h.header.class(style("stories-head")).children(
+      h.div.class(style("meta")).children(
+        h.h3.id("stories-strip-heading").class(style("lane-title")).children("New stories"),
+        h.span.class(style("caption")).children(`${unwatched.length} unwatched`)
+      ),
+      h.a.attr("data-route", "").attr("href", href({ ...baseOf(ctx.route), view: "stories" })).class(style("caption"))
+        .children(`All stories (${total})`)
+    ),
+    h.div.class(style("stories-row")).children(unwatched.map(story => {
+      const trigger = `overview-story-${story.id}`
+      const steps = story.slides.length
+      return h.button.key(story.id).id(trigger).class(style("story-trigger")).attr("type", "button")
+        .attr("aria-label", `Open story #${story.id}: ${story.title}`)
+        .on("click", () => Msg.StoryOpened({ id: story.id, trigger }))
+        .children(
+          h.span.class(style("story-title")).children(
+            h.span.attr("aria-hidden", "true").class(style("story-dot")),
+            story.title
+          ),
+          h.span.class(style("story-meta")).children(
+            `${story.author} · ${steps} ${steps === 1 ? "step" : "steps"} · ${ago(ctx.now, story.at)}`
+          )
+        )
+    }))
+  )
+}
+
+function storyReader(h: Html.H<Message>, ctx: Context, story: Story, rawStep: number) {
+  const total = story.slides.length
+  const step = Math.max(0, Math.min(rawStep, total - 1))
+  const slideText = story.slides[step] ?? ""
+  const refs = (value: string) => linked(h, forRefs(ctx, `story-${story.id}-${step}`), value)
+  const doc = markdownDocument(slideText)
+  const body = doc
+    ? renderMarkdown(h, doc, { text: refs }).id(`story-slide-${story.id}-${step}`).class(style("board-text markdown"))
+    : h.div.id(`story-slide-${story.id}-${step}`).class(style("board-text")).children(refs(slideText))
+  const last = step >= total - 1
+  return h.section.id("story-reader").class(style("story-reader")).attr("role", "region").attr("aria-labelledby", "story-reader-title")
+    .on("keydown", (event) => {
+      if (event.key === "Escape") return Msg.StoryClosed()
+      if (event.key === "ArrowLeft" && step > 0) return Msg.StoryStepped({ delta: -1 })
+      if (event.key === "ArrowRight" && !last) return Msg.StoryStepped({ delta: 1 })
+      return undefined
+    })
+    .children(
+      h.div.class(style("story-progress")).attr("aria-hidden", "true").children(
+        story.slides.map((_, index) => h.span.key(String(index)).class(style("story-segment", index <= step ? "story-segment-done" : "")))
+      ),
+      h.header.class(style("story-reader-head")).children(
+        h.div.class(style("story-reader-heading")).children(
+          h.h2.id("story-reader-title").class(style("story-reader-title")).children(story.title),
+          h.p.class(style("caption")).children(
+            `${story.author} · `, h.span.class(style("mono")).children(`#${story.id}`),
+            ` · Step ${step + 1} of ${total} · `, time(h, story.at)
+          )
+        ),
+        h.button.id("story-reader-close").class(style("story-button")).attr("type", "button")
+          .attr("aria-label", `Close story #${story.id}`)
+          .on("click", () => Msg.StoryClosed()).children("Close")
+      ),
+      h.div.class(style("story-reader-body")).children(body),
+      h.footer.class(style("story-reader-foot")).children(
+        h.div.class(style("story-nav")).children(
+          h.button.id("story-prev").class(style("story-button")).attr("type", "button").prop("disabled", step === 0)
+            .on("click", () => Msg.StoryStepped({ delta: -1 })).children("Previous"),
+          last
+            ? h.button.id("story-done").class(style("story-button")).attr("type", "button")
+                .on("click", () => Msg.StoryClosed()).children("Done")
+            : h.button.id("story-next").class(style("story-button")).attr("type", "button")
+                .on("click", () => Msg.StoryStepped({ delta: 1 })).children("Next")
+        ),
+        openLink(h, ctx, story.id, "Open thread").id(`story-thread-${story.id}`)
+          .attr("aria-label", `Open thread for story #${story.id}`)
+      )
+    )
+}
+
+function storiesArchive(h: Html.H<Message>, ctx: Context, stories: ReadonlyArray<Story>, seen: ReadonlySet<string>) {
+  const ordered = [
+    ...stories.filter(story => !seen.has(story.id)),
+    ...stories.filter(story => seen.has(story.id))
+  ]
+  const unwatchedCount = stories.filter(story => !seen.has(story.id)).length
+  return h.section.class(style("list-view")).children(
+    h.header.class(style("section-heading")).children(
+      h.h2.children("Stories"),
+      h.p.class(style("caption")).children(
+        stories.length
+          ? `${stories.length} ${stories.length === 1 ? "explainer" : "explainers"} in the latest 50 messages (${unwatchedCount} unwatched, ${stories.length - unwatchedCount} seen). Seen state stays in this browser.`
+          : "Read-only explainers posted with kind=explainer in the latest 50 messages. Seen state stays in this browser."
+      )
+    ),
+    ordered.length
+      ? h.ul.class(style("story-archive")).children(ordered.map(story => {
+          const isSeen = seen.has(story.id)
+          const trigger = `stories-open-${story.id}`
+          const steps = story.slides.length
+          return h.li.key(story.id).id(`story-archive-${story.id}`).class(style("story-archive-item")).children(
+            h.div.class(style("meta")).children(
+              isSeen
+                ? h.span.class(style("caption")).children("Seen")
+                : h.span.class(style("chip new")).children("Unwatched"),
+              h.span.children(story.author),
+              time(h, story.at),
+              h.span.children(ago(ctx.now, story.at)),
+              h.span.children(`${steps} ${steps === 1 ? "step" : "steps"}`)
+            ),
+            h.h3.class(style("story-archive-title")).children(story.title),
+            h.p.class(style("caption")).children(story.preview),
+            h.div.class(style("story-archive-actions")).children(
+              h.button.id(trigger).class(style("story-button")).attr("type", "button")
+                .attr("aria-label", `Open story #${story.id}: ${story.title}`)
+                .on("click", () => Msg.StoryOpened({ id: story.id, trigger }))
+                .children(isSeen ? "Replay story" : "Open story"),
+              openLink(h, ctx, story.id, `Open thread #${story.id}`).id(`stories-thread-${story.id}`)
+                .attr("aria-label", `Open thread for story #${story.id}`)
+            )
+          )
+        }))
+      : h.p.class(style("empty")).children("No explainers in this channel yet. Post a message labeled kind=explainer to share a walkthrough.")
+  )
+}
+
+function overview(h: Html.H<Message>, ctx: Context, snapshot: Snapshot, stories: ReadonlyArray<Story>, seen: ReadonlySet<string>) {
   const groups = Object.fromEntries(openStates.map(state => [state, snapshot.tasks.filter(task => task.state === state)]))
   const settled = orderSettled(snapshot.settled)
   const failed = settled.filter(task => task.state === "failed").length
   const next = nextLease(groups.claimed!, ctx.now)
   const waiting = waitingDetail(groups.waiting!)
+  const unwatched = stories.filter(story => !seen.has(story.id))
+  const strip = storiesStrip(h, ctx, unwatched, stories.length)
+  const hasGates = groups.blocked!.length > 0
   const cell = (name: string, area: string, count: number) => h.div.class(style(`count count-${area}`)).children(
     h.dt.class(style("count-cell", "count-dt", area === "holds" ? "count-dt-holds" : "")).children(name),
     h.dd.class(style("count-cell", "count-number")).children(String(count)))
@@ -389,10 +557,14 @@ function overview(h: Html.H<Message>, ctx: Context, snapshot: Snapshot) {
       ),
       cappedOpen(h, snapshot)
     ),
+    // Gates stay above the fold on 320px viewports: show unwatched stories above the lanes
+    // when nothing needs a person, and right after Needs a person when human gates are open.
+    !hasGates ? strip : null,
     !snapshot.tasks.length && !settled.length && !snapshot.messages.length && !snapshot.settledPartial
       ? h.p.class(style("empty")).children("No tasks or activity in this channel yet.")
       : h.div.class(style("lanes")).children(
         lane("Needs a person", groups.blocked!, "holds", "Nothing in view needs a person."),
+        hasGates && strip ? h.div.class(style("lane-span-wide")).children(strip) : null,
         lane("Leased", groups.claimed!.sort(compareLease), "leased", "No leased tasks."),
         lane("Waiting", groups.waiting!, "waiting", "No tasks waiting on dependencies."),
         lane("Ready", groups.ready!, "ready", "Nothing ready."),
@@ -560,13 +732,16 @@ function searchResults(h: Html.H<Message>, route: Route, search: SearchState, op
 const storedVisits = (() => {
   try { return localStorage.getItem(visitStorageKey) ?? "" } catch { return "" }
 })()
+const storedSeenStories = (() => {
+  try { return localStorage.getItem(seenStoriesStorageKey) ?? "" } catch { return "" }
+})()
 
 export const App = Html.component({ name: "BoardViewer", model: modelSchema, message: Msg }).make({
   init: () => {
     const route = currentRoute()
     return {
       route, feed: { target: targetOf(route) }, now: Date.now(), expanded: [], channels: document.getElementById("app")?.dataset.channels?.split(",").filter(Boolean) ?? [],
-      filter: "All" as const, visits: storedVisits, query: "", search: idleSearch()
+      filter: "All" as const, visits: storedVisits, seenStories: storedSeenStories, query: "", search: idleSearch()
     }
   },
   update: {
@@ -574,7 +749,7 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
     Navigated: ($, { route }) => {
       const next = route.channel || $.model.channels[0] || ""
       const stale = $.model.search.phase !== "idle" && next !== "" && $.model.search.channel !== "" && next !== $.model.search.channel
-      return $.evolve({ route, ...(stale ? { search: idleSearch() } : {}) })
+      return $.evolve({ route, story: undefined, ...(stale ? { search: idleSearch() } : {}) })
     },
     Received: ($, { feed, anchor }) => {
       const snapshot = feed.snapshot
@@ -596,6 +771,28 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
       ? $.model.expanded.filter(id => id !== key) : [...$.model.expanded, key] })
       .run(RevealDisclosure.make({ button }).pipe(Command.asNoop)),
     Filtered: ($, { value }) => $.evolve({ filter: value }),
+    StoryOpened: ($, { id, trigger }) => {
+      const channel = $.model.feed.snapshot?.channel || $.model.route.channel || $.model.channels[0] || ""
+      const seenStories = markStorySeen($.model.seenStories, channel, id)
+      return $.evolve({ seenStories, story: { id, step: 0, returnFocus: trigger } })
+        .run(RecordSeenStory.make({ channel, id }).pipe(Command.asNoop))
+        .run(FocusElement.make({ id: "story-reader-close", scroll: true }).pipe(Command.asNoop))
+    },
+    StoryStepped: ($, { delta }) => {
+      const current = $.model.story
+      if (!current) return $
+      const entry = $.model.feed.snapshot?.messages.find(item => item.id === current.id)
+      const total = entry ? parseStory(entry).slides.length : 1
+      const step = Math.max(0, Math.min(current.step + delta, total - 1))
+      return $.evolve({ story: { ...current, step } })
+    },
+    StoryClosed: ($) => {
+      const target = $.model.story?.returnFocus
+      const next = $.evolve({ story: undefined })
+      return target
+        ? next.run(FocusElement.make({ id: target, scroll: false }).pipe(Command.asNoop))
+        : next
+    },
     QueryTyped: ($, { value }) => $.evolve({ query: value, searchHint: undefined }),
     QuerySubmitted: ($) => {
       const text = $.model.query.trim()
@@ -665,6 +862,9 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
     const channel = snapshot?.channel || route.channel || model.channels[0] || ""
     const visit = visitOf(model.visits, channel)
     const delta = changesSince([...entries.values()], visit)
+    const seenStories = seenStoriesOf(model.seenStories, channel)
+    const stories = snapshot ? snapshot.messages.filter(isStory).map(parseStory) : []
+    const activeStory = model.story ? stories.find(item => item.id === model.story?.id) : undefined
     const open = openDocument(route)
     const ctx: Context = { route, entries, now, channel, expanded: new Set(model.expanded), delta, open }
     // The count covers exactly the rows this view renders, so following it never shows a different set.
@@ -673,14 +873,19 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
       : route.view === "overview" ? [...snapshot.tasks, ...snapshot.settled]
         : route.view === "queue" ? snapshot.tasks
           : route.view === "settled" ? snapshot.settled
-            : snapshot.messages.filter(entry => model.filter === "All" || (model.filter === "Messages" ? !entry.state : Boolean(entry.state)))
+            : route.view === "stories" ? stories.map(story => story.entry)
+              : snapshot.messages.filter(entry => model.filter === "All" || (model.filter === "Messages" ? !entry.state : Boolean(entry.state)))
     const summary = changesSince([...new Map(visible.map(entry => [entry.id, entry])).values()], visit)
     const status = freshness(shown, now)
     const readFailed = shown.failed || shown.problem
     const list = snapshot
-      ? route.view === "overview" ? overview(h, ctx, snapshot) : route.view === "queue" ? queue(h, ctx, snapshot)
-        : route.view === "settled" ? settledList(h, ctx, snapshot) : activity(h, ctx, snapshot, model.filter)
+      ? route.view === "overview" ? overview(h, ctx, snapshot, stories, seenStories)
+        : route.view === "queue" ? queue(h, ctx, snapshot)
+          : route.view === "settled" ? settledList(h, ctx, snapshot)
+            : route.view === "stories" ? storiesArchive(h, ctx, stories, seenStories)
+              : activity(h, ctx, snapshot, model.filter)
       : null
+    const reader = activeStory && model.story ? storyReader(h, ctx, activeStory, model.story.step) : null
     const searchActive = model.search.phase !== "idle"
     const threadPane = discussion(h, ctx, shown, backTo(route, searchActive))
     // A thread shares the page with the list or the results it came from. The rail
@@ -693,8 +898,10 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
             h.div.class(style("pane-detail")).attr("data-pane", "detail").children(threadPane))
         : threadPane
       : searchActive ? searchResults(h, route, model.search, open)
-        : list ?? h.section.class(style("section-heading")).children(h.h2.children(viewNames[route.view]),
-          h.p.class(style("empty")).children(shown.problem ? "Waiting for a successful Board read." : "Reading Board…"))
+        : list
+          ? reader ? h.div.children(reader, list) : list
+          : h.section.class(style("section-heading")).children(h.h2.children(viewNames[route.view]),
+              h.p.class(style("empty")).children(shown.problem ? "Waiting for a successful Board read." : "Reading Board…"))
     // The running rail is a column on a wide surface and a stacked section on a phone.
     // It reads the same snapshot the view already holds, so it never adds a read; a
     // thread or a search owns the full width instead.

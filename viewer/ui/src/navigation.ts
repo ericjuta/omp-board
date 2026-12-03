@@ -1,8 +1,8 @@
 import { Schema } from "effect"
 import type { FeedState, Target } from "./machine.ts"
 
-export const views = ["overview", "queue", "settled", "activity"] as const
-export const viewNames = { overview: "Overview", queue: "Queue", settled: "Settled", activity: "Activity" }
+export const views = ["overview", "queue", "settled", "activity", "stories"] as const
+export const viewNames = { overview: "Overview", queue: "Queue", settled: "Settled", activity: "Activity", stories: "Stories" }
 export const Route = Schema.Struct({ channel: Schema.String, view: Schema.Literals(views), thread: Schema.String, reply: Schema.String })
 export type Route = typeof Route.Type
 

@@ -2,6 +2,7 @@ import { Command } from "@effect/ui"
 import { Effect, Schema } from "effect"
 import { go, scrollContainer } from "./navigation.ts"
 import { recordVisit, visitStorageKey } from "./presentation.ts"
+import { markStorySeen, seenStoriesStorageKey } from "./stories.ts"
 
 /** Open a thread from the ID field: the URL is computed by the update, the history entry here. */
 export const NavigateTo = Command.make("NavigateTo", { args: { url: Schema.String } }, ({ url }) => Effect.sync(() => go(url)))
@@ -28,6 +29,17 @@ export const RecordVisit = Command.make("RecordVisit", {
     localStorage.setItem(visitStorageKey, recordVisit(localStorage.getItem(visitStorageKey), channel, digest, at))
   } catch {
     // Storage can be unavailable (private mode, quota); the next visit just starts without a delta.
+  }
+}))
+
+/** Persist one opened explainer ID in this browser so it moves to the Stories archive tab. */
+export const RecordSeenStory = Command.make("RecordSeenStory", {
+  args: { channel: Schema.String, id: Schema.String }
+}, ({ channel, id }) => Effect.sync(() => {
+  try {
+    localStorage.setItem(seenStoriesStorageKey, markStorySeen(localStorage.getItem(seenStoriesStorageKey), channel, id))
+  } catch {
+    // Storage can be unavailable (private mode, quota); seen state stays in memory for this visit.
   }
 }))
 
