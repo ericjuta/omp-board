@@ -53,6 +53,7 @@ export const styles = stylex.create({
   delta: { fontSize: "var(--small)" },
   channels: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: ".15rem 1.25ch", fontSize: "var(--small)" },
   "channel-link": {
+    display: "inline-flex", alignItems: "center", minBlockSize: 24, minInlineSize: 24, maxInlineSize: "100%",
     "@media (pointer: coarse)": { display: "inline-flex", alignItems: "center", minBlockSize: 44 },
     "@media (prefers-reduced-motion: no-preference)": {
       transitionProperty: "transform, background-color, color, border-color",

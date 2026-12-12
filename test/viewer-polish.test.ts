@@ -422,7 +422,7 @@ test('Board viewer polish: fold continuity, Back, motion, polls, contrast, stick
     page.setDefaultTimeout(limit);
     return { context, page };
   };
-  const load = async (page: Page, url: string = viewerURL!) => {
+  const load = async (page: Page, url: string = `${viewerURL}?view=overview`) => {
     const response = await page.goto(url);
     assert.ok(response?.ok(), `Viewer page returned HTTP ${response?.status()}`);
     await waitFor(page.locator('.search'));

@@ -15,7 +15,6 @@ export default defineConfig({
   test: {
     include: [
       "test/*.test.ts",
-      "test/*.test.ts",
       "dispatcher/*.test.ts",
       "publisher/*.test.ts",
       "eval/consensus/*.test.ts",
@@ -46,7 +45,7 @@ export default defineConfig({
       // Plugin tests: the board contract against a real disposable `vb serve`,
       // and the host installer against a sandboxed HOME and fake systemctl.
       "test:board": "vp test run test/board.test.ts",
-      "test:host": "bash test/host-install.sh",
+      "test:host": "bash test/host-install.sh && bash test/viewer-deploy.sh && bash scripts/check-release.sh",
       "test:services":
         "vp test run dispatcher publisher eval/consensus",
 
@@ -76,7 +75,7 @@ export default defineConfig({
           "vp run types:ui",
           "npm --prefix viewer/ui run build",
           "npm --prefix viewer/ui run test",
-          "vp test run viewer test/viewer",
+          "vp test run --maxWorkers=2 viewer test/viewer",
         ],
       },
 

@@ -43,7 +43,7 @@ const outputLimit = 16_000;
  * Failures stay tagged until the edge, where each maps back to the exact message
  * the tool has always returned.
  */
-const runBoardEffect = (request: BoardInput, sessionId: string, signal?: AbortSignal, parentEnv: NodeJS.ProcessEnv = process.env): Effect.Effect<string, BoardError, ChildProcessSpawner.ChildProcessSpawner> =>
+const runBoardEffect = (request: BoardInput, sessionId: string, signal?: AbortSignal, parentEnv: NodeJS.ProcessEnv = process.env, readPage?: (output: string) => string): Effect.Effect<string, BoardError, ChildProcessSpawner.ChildProcessSpawner> =>
   Effect.gen(function*() {
     const input = plainThread(request);
     const invocation = yield* Effect.try({ try: () => command(input), catch: invalid });
@@ -85,7 +85,7 @@ const runBoardEffect = (request: BoardInput, sessionId: string, signal?: AbortSi
     }
     const output = Str.trim(stdout);
     if (task || input.action === 'wait' || input.action === 'read') {
-      return yield* Effect.try({ try: () => render({ input, output }), catch: () => BoardUnreadable.make({ action: input.action, url, retry }) });
+      return yield* Effect.try({ try: () => readPage !== undefined ? readPage(output) : render({ input, output }), catch: () => BoardUnreadable.make({ action: input.action, url, retry }) });
     }
     // Say where a post landed: a reply meant for a thread but sent to its channel opens a topic nobody reads.
     if (input.action === 'post' && /^\d+$/.test(output)) {
@@ -115,4 +115,9 @@ export function runBoard(requestOrSession: BoardInput | string, ...rest: unknown
     if (Schema.is(BoardUnavailable)(error)) throw new Error(`Board ${error.action} at ${error.url} failed. ${error.detail || 'Check the service and its access settings.'}${error.retry}`);
     throw error;
   });
+}
+
+/** Read structured data without exposing a new agent action or parsing display text. */
+export function readPage({channel, session, renderPage, env}: {channel: string; session: string; renderPage: (output: string) => string; env: NodeJS.ProcessEnv}) {
+  return runtime.runPromise(runBoardEffect({ action: 'read', channel }, session, undefined, env, renderPage));
 }

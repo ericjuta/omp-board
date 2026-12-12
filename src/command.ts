@@ -49,7 +49,7 @@ export function provenance(result: string) {
   return match === null ? undefined : { outcome: Str.trimEnd(Str.slice(0, match.index)(text)), verification: { tier: match[1], how: match[2], at: match[3] } };
 }
 
-function taskChannel(channel: string | undefined): string {
+export function taskChannel(channel: string | undefined): string {
   if (channel === undefined || channel === '' || channel.length > 160 || !/^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/.test(channel) || /^\d+$/.test(channel)) {
     throw new Error('Expected a named task channel such as omp/project.');
   }

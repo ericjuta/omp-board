@@ -178,7 +178,7 @@ test('Board viewer search: browser-only ranking, reply navigation, older coverag
       });
       const page = await context.newPage();
       page.setDefaultTimeout(limit);
-      await page.goto(viewerURL);
+      await page.goto(`${viewerURL}?view=overview`);
       await waitFor(page.locator('.search'));
       await page.waitForFunction(() => document.querySelector('.freshness #status')?.textContent === 'Live', null, { timeout: limit });
 
@@ -190,7 +190,7 @@ test('Board viewer search: browser-only ranking, reply navigation, older coverag
         await waitFor(page.locator('.thread[data-thread-route]'));
         assert.match(page.url(), new RegExp(`thread=${fixture.newest}`));
         assert.match(await page.locator('.thread h2').innerText(), new RegExp(`#${fixture.newest}`));
-        await page.goto(viewerURL);
+        await page.goto(`${viewerURL}?view=overview`);
         await waitFor(page.locator('.search'));
         await submitQuery(page, phrase);
         await waitFor(page.locator('.search-results'));

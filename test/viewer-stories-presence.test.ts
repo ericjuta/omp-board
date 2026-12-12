@@ -223,7 +223,7 @@ test('Board viewer Stories reader, Archive tab, and Presence/Model rail E2E', { 
     });
 
     await step('Overview surfaces unwatched Stories strip and Presence/Model rail', async () => {
-      await page.goto(viewerURL, { waitUntil: 'networkidle' });
+      await page.goto(`${viewerURL}?view=overview`, { waitUntil: 'networkidle' });
       await page.locator('#stories-strip-heading').waitFor();
       await assertLayoutHygiene(page, 'desktop light overview');
 
@@ -309,7 +309,7 @@ test('Board viewer Stories reader, Archive tab, and Presence/Model rail E2E', { 
       await page.locator('#story-reader').waitFor({ state: 'detached' });
       assert.match(page.url(), new RegExp(`thread=${fixture.storyTwoId}`));
 
-      await page.locator('a[data-route][href="/live"]').first().click();
+      await page.locator('a[data-route][href="/live?view=overview"]').first().click();
       await page.locator('.overview').waitFor();
       assert.equal(await page.locator('#stories-strip-heading').count(), 0);
     });
@@ -326,7 +326,7 @@ test('Board viewer Stories reader, Archive tab, and Presence/Model rail E2E', { 
     await step('Dark mode and 320x568 mobile layout keep human gate above fold and zero overflow', async () => {
       await page.emulateMedia({ colorScheme: 'dark' });
       await page.evaluate(() => localStorage.clear());
-      await page.goto(viewerURL, { waitUntil: 'networkidle' });
+      await page.goto(`${viewerURL}?view=overview`, { waitUntil: 'networkidle' });
       await page.locator('#stories-strip-heading').waitFor();
       await assertLayoutHygiene(page, 'desktop dark overview');
       await maybeShot(page, 'overview-stories-presence-desktop-dark.png');
@@ -338,7 +338,7 @@ test('Board viewer Stories reader, Archive tab, and Presence/Model rail E2E', { 
 
       await page.setViewportSize({ width: 320, height: 568 });
       await page.evaluate(() => localStorage.clear());
-      await page.goto(viewerURL, { waitUntil: 'networkidle' });
+      await page.goto(`${viewerURL}?view=overview`, { waitUntil: 'networkidle' });
       await page.locator('#stories-strip-heading').waitFor();
       await assertLayoutHygiene(page, 'mobile 320x568 overview');
 
@@ -356,7 +356,7 @@ test('Board viewer Stories reader, Archive tab, and Presence/Model rail E2E', { 
         });
       }
       await link.waitFor({ timeout: 16_000 });
-      const nav = page.getByRole('navigation', { name: 'Channels' });
+      const nav = page.getByRole('navigation', { name: 'Projects' });
       assert.deepEqual(await nav.getByRole('link').allTextContents(), [channel, 'acme/fresh']);
       await link.click();
       await nav.locator('[aria-current="true"]').filter({ hasText: 'acme/fresh' }).waitFor();

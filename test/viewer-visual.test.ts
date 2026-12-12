@@ -275,7 +275,7 @@ async function checkThread(page: Page, fixture: VisualFixture, issues: Set<strin
 async function checkView(page: Page, viewerURL: string, view: string, ready: string, fixture: VisualFixture, viewport: { width: number; height: number }) {
   const url = new URL(viewerURL);
   if (view === 'thread') url.searchParams.set('thread', fixture.root);
-  else if (view !== 'overview') url.searchParams.set('view', view);
+  else url.searchParams.set('view', view);
   await page.clock.setFixedTime(new Date(fixture.now));
   const response = await page.goto(url.href);
   assert.ok(response?.ok(), `Viewer page returned HTTP ${response?.status()}`);

@@ -274,3 +274,4 @@ export function render({ input, output }: { input: BoardInput; output: string })
   if (input.action === 'read') return /^\d+$/.test(input.channel ?? '') ? threadOutput(input, output) : channelOutput(input, output);
   throw new Error('Not a rendering action.');
 }
+export const readPages = { decodeThreadPage, decodeChannelPage };

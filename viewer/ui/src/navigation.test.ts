@@ -4,10 +4,13 @@ import { backTo, baseOf, href, openDocument, refId, routeFrom, targetForRoute, t
 
 const parse = (url: string) => routeFrom(new URL(url, "http://viewer.invalid"))
 
-test("the default route omits the channel, overview, and thread", () => {
+test("explicit Overview stays distinct from Home", () => {
   const route = parse("/live?view=overview")
   assert.deepEqual(route, { channel: "", view: "overview", thread: "", reply: "" })
-  assert.equal(href(route), "/live")
+  assert.equal(href(route), "/live?view=overview")
+  assert.equal(parse("/live").home, true)
+  assert.equal(href(parse("/live")), "/live")
+  assert.equal(parse("/live?channel=a").home, undefined)
 })
 
 test("canonical reply links preserve channel and view while using the reply ID for Board lookup", () => {

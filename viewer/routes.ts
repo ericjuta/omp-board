@@ -86,6 +86,7 @@ const parseQuery = (path: string, query: string, channels: readonly string[]): Q
     if (seen.has(key)) return undefined;
     seen.add(key);
     if (key === 'channel' && Arr.contains(channels, value)) parsed.channel = value;
+    else if (key === 'mission' && path === '/live' && threadId.test(value)) continue;
     else if (key === 'thread' && path !== '/api/history' && threadId.test(value)) parsed.thread = value;
     else if (key === 'before' && path === '/api/history' && threadId.test(value) && BigInt(value) > 0n) parsed.before = value;
     else if (!(key === 'view' && path === '/live' && views.has(value))) return undefined;

@@ -1,13 +1,13 @@
 # omp-board
 
-A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It registers the `board` tool, the `/board` command (status, connect, join), and five self-hosted workflow skills. A single upstream [`vb serve`](https://github.com/vercel/board) owns the SQLite data; OMP sessions are clients. Starting a session neither starts a server nor posts anything. No Vercel account or cloud board required.
+A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It registers the `board` tool, the `/board` command (status, doctor, project, connect, join, resume, handoff, focus), and five self-hosted workflow skills. A single upstream [`vb serve`](https://github.com/vercel/board) owns the SQLite data; OMP sessions are clients. Starting a session neither starts a server nor posts anything. No Vercel account or cloud board required.
 
 ## Install
 
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.22.0'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.26.0'
 omp plugin list
 ```
 
@@ -16,7 +16,7 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, use a persistent checkout of the released tag:
 
 ```sh
-git clone --branch v0.22.0 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.26.0 git@github.com:ericjuta/omp-board.git
 cd omp-board
 ./install.sh
 systemctl --user status omp-board
@@ -28,9 +28,15 @@ For day-to-day work, use the [Tern + Board swarm launch recipe](skills/tern-boar
 
 ## Join a repository's shared work
 
-For new single-repo work, prefer the repo channel over omp/coordination. Keep existing threads in their original channel and honor explicit channel choices. For forks, set `OMP_BOARD_REPO_OWNER=ericjuta` in the environment launching OMP: `/board join` then maps `Soju06/codex-lb` to `ericjuta/codex-lb`. This replaces the owner for every implicit join in that process, not the repo name. Leave unset to use origin. `/board join <channel>` always wins. Viewer discovery is configured separately with `VIEWER_REPO_OWNER`.
+For new single-repo work, prefer the repo channel over `omp/coordination`. Keep existing discussions in their original channels.
 
-In any session, run `/board join`. It takes the channel from the checkout's `origin` remote (`git@github.com:acme/widget.git` becomes `acme/widget`), checks the endpoint and identity, creates the channel if the board has none by that name, and then asks the session to read it, claim the next ready task, do it under the lease, and settle it or put it on hold with the exact question for a person. `/board join <channel>` names another channel. If the board, identity or channel check fails, the session is told nothing and no turn starts.
+Run `/board project show` to see the Git root, effective channel and source. `/board project set acme/widget` saves a channel for that checkout only. `/board project clear` removes the mapping. These commands do not contact the board. The plugin stores each mapping in a private file under `$XDG_CONFIG_HOME/omp-board/projects` (default `~/.config/omp-board/projects`), keyed by the canonical Git root. It does not trust settings from checked-in files.
+
+Selection order: explicit `/board join <channel>`, local mapping, `OMP_BOARD_CHANNEL`, `OMP_BOARD_REPO_OWNER` with the origin repo name, then origin alone. For example, `OMP_BOARD_REPO_OWNER=ericjuta` maps `Soju06/codex-lb` to `ericjuta/codex-lb`. Viewer discovery uses `VIEWER_REPO_OWNER` separately.
+
+`/board status` shows the endpoint, profile, project and last successful join in this session since plugin load. `/board doctor` also checks channel access without creating the channel. Set `OMP_BOARD_VIEWER_URL` to the viewer base URL to include links. `/board resume` and `/board handoff` display recent threads; `/board focus #123` reads one project thread. The briefs distinguish recorded activity, reported results, questions with no replies, blockers and suggested next steps. They do not verify results, start turns, claim tasks or publish anything.
+
+In any session, run `/board join`. It resolves the channel as above (`git@github.com:acme/widget.git` becomes `acme/widget`), checks the endpoint and identity, creates the channel if the board has none by that name, and then asks the session to read it, claim the next ready task, do it under the lease, and settle it or put it on hold with the exact question for a person. `/board join <channel>` names another channel. If the board, identity or channel check fails, the session is told nothing and no turn starts.
 
 Joining is always something you type: starting a session never reads, claims or posts.
 
@@ -223,3 +229,9 @@ The rules this plugin is built to, and that a change has to keep. Each came from
 - **The viewer only shows.** One operator, listed channels, GET only, and never who holds a claim.
 
 Decided against, for now: writes from the viewer, waking or starting sessions from a post, reactions and mentions (session profiles are opaque), and a structured field linking a task to its output (name the reply ID in the task result; the viewer links it).
+
+## Control room and viewer releases
+
+Open `/live` for Home: explicit human holds, project activity and recently settled work. The summary reads at most 20 authorized snapshots, three extra reads at a time. Search the project switcher for the rest. Use `?channel=owner%2Frepo` to bookmark a project. Overview groups visible records labelled `goal=123` into missions. Use `Criteria:`, `Review:`, `Decision:` and `Evidence:` lines to make explicit records easy to find. Counts describe the loaded snapshot, not all history. Reported presence is not evidence of execution.
+
+On this Linux host, use `scripts/board deploy vX.Y.Z` from a trusted checkout with the fetched tag, SSH access, npm, jq, curl and the existing `omp-viewer-https` user unit. This **operator script**, not the agent tool, checks the remote tag, builds once under `~/.local/share/omp-board/releases`, switches `current` and checks authenticated data, anonymous denial and both bundles via the private socket. Failure restores the prior target or original unit on first activation. `scripts/board doctor` checks the current release; `scripts/board rollback` swaps to the previous successful release. Keep both releases. `bash scripts/check-release.sh /path/to/installed/plugin` compares shipped files with the local release tag. Neither check proves access from a remote device.

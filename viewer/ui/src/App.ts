@@ -2,9 +2,11 @@ import { Command, Subscription, UiSchema, View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Machine } from "@typeonce/effect-machine"
 import { Effect, Schema, Stream } from "effect"
-import { ageSeconds, FeedEvents, FeedState, freshness, sameTarget, ViewerMachine } from "./machine.ts"
+import { BoardFeed, ageSeconds, FeedEvents, FeedState, freshness, sameTarget, ViewerMachine } from "./machine.ts"
 import { backTo, baseOf, canonicalThread, currentRoute, digits, href, openDocument, refId, Route, routeEvent, targetForRoute, targetOf, threadHref, viewNames, views } from "./navigation.ts"
-import type { Entry, Snapshot } from "./snapshot.ts"
+import { Missions } from "./Missions.ts"
+import { homeGroups, otherProjects, projectHref, projectsMatching, projectLimit, readProjects, Resume, remember, saveResume, loadResume } from "./home.ts"
+import { type Entry, Snapshot } from "./snapshot.ts"
 import { cardId, changesSince, compareLease, disclosureKey, duration, leaseSeconds, leaseWindowElapsed, leaseWindowSeconds, nextLease, nextStep, scopeName, visitOf, visitStorageKey, waitingDetail } from "./presentation.ts"
 import { agentRail, railRows } from "./agents.ts"
 import { dependencyTree, maxTreeRoot } from "./deptree.ts"
@@ -43,6 +45,7 @@ const ActiveStory = Schema.Struct({
   returnFocus: Schema.String
 })
 const modelSchema = Schema.Struct({
+  resume: Resume, projectQuery: Schema.String, projects: Schema.Array(Snapshot), loadingProjects: Schema.Boolean, refreshAt: Schema.Number,
   route: Route, feed: FeedState, now: Schema.Number, expanded: Schema.Array(Schema.String), channels: Schema.Array(Schema.String), filter: Filter,
   /** The previous visit's per-channel digest, as stored; never rewritten during this visit. */
   visits: Schema.String,
@@ -55,6 +58,7 @@ const modelSchema = Schema.Struct({
 })
 
 const Msg = UiSchema.TaggedEnum({
+  ProjectTyped: { value: Schema.String }, ProjectsLoaded: { projects: Schema.Array(Snapshot) },
   Navigated: { route: Route }, Received: { feed: FeedState, anchor: Schema.optional(ReadingAnchor) }, Tick: { now: Schema.Number }, Toggle: { key: Schema.String, button: Schema.String }, Filtered: { value: Filter },
   StoryOpened: { id: Schema.String, trigger: Schema.String }, StoryStepped: { delta: Schema.Number }, StoryClosed: {},
   QueryTyped: { value: Schema.String }, QuerySubmitted: {},
@@ -63,6 +67,18 @@ const Msg = UiSchema.TaggedEnum({
   SearchOlder: {}, SearchCleared: {}
 })
 type Message = typeof Msg.Type
+
+export class LoadProjects extends Command.Service<LoadProjects>()("viewer/LoadProjects", {
+  args: { channels: Schema.Array(Schema.String) }, success: Msg
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const feed = yield* BoardFeed
+    return ({ channels }) => readProjects(channels).pipe(Effect.provideService(BoardFeed, feed),
+      Effect.map(projects => Msg.ProjectsLoaded({ projects })))
+  }))
+}
+const SaveResume = Command.make("SaveResume", { args: { resume: Resume } },
+  ({ resume }) => Effect.sync(() => saveResume(resume)))
 
 /** The only search work: fetch a bounded page. The query stays here and tags the response. */
 const SearchPage = Command.make("SearchPage", {
@@ -569,7 +585,8 @@ function overview(h: Html.H<Message>, ctx: Context, snapshot: Snapshot, stories:
         lane("Waiting", groups.waiting!, "waiting", "No tasks waiting on dependencies."),
         lane("Ready", groups.ready!, "ready", "Nothing ready."),
         lane("Recent outcomes", settled, "recent", "No recent outcomes.")
-      )
+      ),
+    Missions(h, { snapshot })
   )
 }
 
@@ -728,6 +745,67 @@ function searchResults(h: Html.H<Message>, route: Route, search: SearchState, op
   )
 }
 
+function switcher(h: Html.H<Message>, model: typeof modelSchema.Type, channel: string) {
+  const matches = projectsMatching(model.channels, model.projectQuery)
+  const projectLink = (name: string) => h.a.key(name).attr("data-route", "").attr("href", projectHref(name, model.route.view))
+    .class(style("mono channel-link", name === channel ? "channel-current" : ""))
+    .attr("aria-current", name === channel ? "true" : undefined).children(name)
+  return h.nav.class(style("channels")).attr("aria-label", "Projects").children(
+    h.input.id("project-search").class(style("search-input")).attr("type", "search").attr("autocomplete", "off")
+      .attr("aria-label", "Find a project").attr("placeholder", "Find a project").value(model.projectQuery)
+      .on("input", ({ value }) => Msg.ProjectTyped({ value })),
+    matches.slice(0, 3).map(projectLink),
+    matches.length > 3 ? h.details.children(h.summary.class(style("channel-link")).children(`${matches.length - 3} more projects`),
+      h.div.class(style("channels")).children(matches.slice(3).map(projectLink))) : null,
+    model.projectQuery.trim() && !matches.length ? h.span.attr("role", "status").children("No matching projects") : null)
+}
+
+function homeView(h: Html.H<Message>, model: typeof modelSchema.Type, first: Snapshot | undefined) {
+  const others = first ? otherProjects(first) : []
+  const snapshots = first ? [first, ...model.projects.filter(item => others.includes(item.channel))] : []
+  const groups = homeGroups(snapshots)
+  const { project, channel, thread, reply } = model.resume
+  const partial = snapshots.some(item => item.openCapped || item.settledPartial || item.settledCapped)
+  const section = (id: keyof typeof groups, title: string) => {
+    const rows = groups[id]
+    const limit = id === "inbox" ? rows.length : 12
+    return h.section.id(id).class(style("group")).children(
+      h.h2.children(`${title} (${rows.length})`),
+      !rows.length ? h.p.class(style("empty")).children("None in the projects shown.") : null,
+      rows.slice(0, limit).map(({ channel, entry }) => {
+        const root = digits.test(entry.rootId) ? entry.rootId : entry.id
+        const url = projectHref(channel, id === "settled" ? "settled" : "overview", root, root === entry.id ? "" : entry.id)
+        const text = (entry.hold?.reason || entry.outcome || entry.text).trim().replace(/\s+/g, " ")
+        return h.div.key(`${channel}:${entry.id}`).class(style("card", id === "inbox" ? "gate" : "")).children(
+          h.div.class(style("meta")).children(
+            h.a.attr("data-route", "").attr("href", url).class(style("mono channel-link")).children(`${channel} · #${entry.id}`),
+            entry.hold && Object.hasOwn(holdName, entry.hold.kind) ? holdName[entry.hold.kind] : stateLabel(entry.state)),
+          h.p.class(style("board-text")).children(text.length > 180 ? `${text.slice(0, 179)}…` : text))
+      }),
+      rows.length > limit ? h.p.class(style("caption")).children(`Showing ${limit}. Open a project for more.`) : null)
+  }
+  return h.div.class(style("shell")).children(
+    h.a.class(style("skip")).attr("href", "#main").children("Skip to main content"),
+    h.header.class(style("masthead")).children(
+      h.p.class(style("surface-id")).children("omp-board / read-only"), h.h1.children("Home"), switcher(h, model, ""),
+      h.div.class(style("channels")).children(
+        model.channels.includes(project) ? h.a.id("last-project").attr("data-route", "").class(style("channel-link"))
+          .attr("href", projectHref(project)).children(`Last project · ${project}`) : null,
+        model.channels.includes(channel) && digits.test(thread) && (!reply || digits.test(reply))
+          ? h.a.id("last-thread").attr("data-route", "").class(style("channel-link"))
+            .attr("href", projectHref(channel, "overview", thread, reply)).children(`Last thread · ${channel} #${thread}`) : null)),
+    h.main.id("main").attr("tabindex", "-1").attr("data-list-view", "overview").class(style("main list-view")).children(
+      h.p.class(style("caption")).attr("role", "status").children(
+        !first ? model.feed.problem ? "Board unavailable · retrying" : "Reading projects…"
+          : `${snapshots.length} of ${model.channels.length} projects · ${model.loadingProjects ? "Refreshing…" : `Oldest read ${ago(model.now, snapshots.map(s => s.checkedAt).sort()[0]!)}`}`,
+        first && model.feed.problem ? " · Refresh failed" : null,
+        !model.loadingProjects && first && snapshots.length < others.length + 1 ? " · Some projects unavailable" : null,
+        model.channels.length > projectLimit ? ` · First ${projectLimit} only` : null,
+        partial ? " · Some task lists are partial" : null),
+      first ? [section("inbox", "Human inbox"), section("running", "Running"), section("ready", "Ready"),
+        section("held", "Held"), section("settled", "Recent settled")] : null))
+}
+
 // Read once per page load: the previous visit's record is what this visit compares against.
 const storedVisits = (() => {
   try { return localStorage.getItem(visitStorageKey) ?? "" } catch { return "" }
@@ -740,19 +818,33 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
   init: () => {
     const route = currentRoute()
     return {
+      resume: loadResume(), projectQuery: "", projects: [], loadingProjects: false, refreshAt: 0,
       route, feed: { target: targetOf(route) }, now: Date.now(), expanded: [], channels: document.getElementById("app")?.dataset.channels?.split(",").filter(Boolean) ?? [],
       filter: "All" as const, visits: storedVisits, seenStories: storedSeenStories, query: "", search: idleSearch()
     }
   },
   update: {
+    ProjectTyped: ($, { value }) => $.evolve({ projectQuery: value }),
+    ProjectsLoaded: ($, { projects }) => $.evolve({ projects, loadingProjects: false, refreshAt: Date.now() + 30_000 }),
     // A channel switch ends a search from another channel: its results no longer describe the screen.
     Navigated: ($, { route }) => {
       const next = route.channel || $.model.channels[0] || ""
       const stale = $.model.search.phase !== "idle" && next !== "" && $.model.search.channel !== "" && next !== $.model.search.channel
-      return $.evolve({ route, story: undefined, ...(stale ? { search: idleSearch() } : {}) })
+      return $.evolve({ route, projectQuery: "", story: undefined, ...(route.home || stale ? { search: idleSearch() } : {}) })
     },
     Received: ($, { feed, anchor }) => {
       const snapshot = feed.snapshot
+      const route = currentRoute()
+      if (!sameTarget(feed.target, targetForRoute(route, feed))) return $
+      if (route.home) {
+        const now = Date.now()
+        const channels = snapshot?.channels ?? $.model.channels
+        const others = snapshot ? otherProjects(snapshot) : []
+        const load = others.length > 0 && !$.model.loadingProjects && now >= $.model.refreshAt
+        const step = $.evolve({ feed, channels, now, loadingProjects: load || $.model.loadingProjects })
+        return load ? step.run(LoadProjects.make({ channels: others })) : step
+      }
+      const resume = snapshot ? remember($.model.resume, route, snapshot) : $.model.resume
       const digest = snapshot ? [...new Map([
         ...snapshot.tasks, ...snapshot.settled, ...snapshot.messages, ...snapshot.parents,
         ...(snapshot.thread ? [snapshot.thread.root, ...snapshot.thread.replies, ...snapshot.thread.goalTasks] : [])
@@ -760,10 +852,11 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
       // Every read merges into the record: a thread, then the lists around it, each cover different ids.
       const record = snapshot ? RecordVisit.make({ channel: snapshot.channel, at: snapshot.checkedAt, digest }) : undefined
       const step = $.evolve({
-        feed, now: Date.now(),
+        feed, resume, now: Date.now(),
         ...(snapshot ? { channels: snapshot.channels } : {})
       })
-      const restored = anchor ? step.run(RestoreReadingAnchor.make(anchor).pipe(Command.asNoop)) : step
+      const saved = JSON.stringify(resume) === JSON.stringify($.model.resume) ? step : step.run(SaveResume.make({ resume }).pipe(Command.asNoop))
+      const restored = anchor ? saved.run(RestoreReadingAnchor.make(anchor).pipe(Command.asNoop)) : saved
       return record ? restored.run(record.pipe(Command.asNoop)) : restored
     },
     Tick: ($, { now }) => $.evolve({ now }),
@@ -854,6 +947,7 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
       } else shown = { target }
     }
     const snapshot = shown.snapshot
+    if (route.home) return homeView(h, model, snapshot)
     const entries = new Map<string, Entry>()
     for (const entry of [...snapshot?.parents ?? [], ...snapshot?.messages ?? [], ...snapshot?.tasks ?? [], ...snapshot?.settled ?? [],
       ...snapshot?.thread?.goalTasks ?? [], ...snapshot?.thread?.replies ?? [], ...snapshot?.thread ? [snapshot.thread.root] : []]) {
@@ -909,7 +1003,7 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
     return h.div.class(style("shell")).children(
       h.a.class(style("skip")).attr("href", "#main").children("Skip to main content"),
       h.header.class(style("masthead")).children(
-        h.p.class(style("surface-id")).children("omp-board / read-only"),
+        h.p.class(style("surface-id")).children(h.a.attr("data-route", "").attr("href", "/live").class(style("channel-link")).children("Home"), " / omp-board / read-only"),
         h.h1.children(channel ? h.span.class(style("mono")).children(channel) : "Board viewer"),
         h.div.class(style("head-tools")).children(
           h.form.class(style("search")).attr("role", "search").on("submit", Msg.QuerySubmitted()).children(
@@ -925,10 +1019,7 @@ export const App = Html.component({ name: "BoardViewer", model: modelSchema, mes
           h.p.class(style("freshness")).children(h.span.id("status").class(style("status")).attr("role", "status").attr("aria-live", "polite")
             .children(status, readFailed ? snapshot ? " · Refresh failed" : " · Read failed" : null),
             snapshot ? [" · Last read ", time(h, snapshot.checkedAt), ` (${ago(now, snapshot.checkedAt)})`] : null),
-          model.channels.length > 1 ? h.nav.class(style("channels")).attr("aria-label", "Channels").children(model.channels.map((name, i) =>
-            h.a.key(name).attr("data-route", "").attr("href", href({ ...baseOf(route), channel: i === 0 ? "" : name }))
-              .class(style("mono channel-link", name === channel ? "channel-current" : ""))
-              .attr("aria-current", name === channel ? "true" : "false").children(name))) : null
+          switcher(h, model, channel)
         )
       ),
       rail

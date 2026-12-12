@@ -3,7 +3,7 @@ import type { FeedState, Target } from "./machine.ts"
 
 export const views = ["overview", "queue", "settled", "activity", "stories"] as const
 export const viewNames = { overview: "Overview", queue: "Queue", settled: "Settled", activity: "Activity", stories: "Stories" }
-export const Route = Schema.Struct({ channel: Schema.String, view: Schema.Literals(views), thread: Schema.String, reply: Schema.String })
+export const Route = Schema.Struct({ home: Schema.optional(Schema.Boolean), channel: Schema.String, view: Schema.Literals(views), thread: Schema.String, reply: Schema.String })
 export type Route = typeof Route.Type
 
 export const digits = /^\d{1,128}$/
@@ -11,7 +11,7 @@ export const routeFrom = (url: URL): Route => {
   const view = views.find(v => v === url.searchParams.get("view")) ?? "overview"
   const thread = url.searchParams.get("thread") ?? ""
   const reply = thread && /^#reply-(\d{1,128})$/.exec(url.hash)?.[1] || ""
-  return { channel: url.searchParams.get("channel") ?? "", view, thread, reply }
+  return { ...(!url.search ? { home: true } : {}), channel: url.searchParams.get("channel") ?? "", view, thread, reply }
 }
 export const currentRoute = () => routeFrom(new URL(location.href))
 export const targetOf = (route: Route): Target => ({ channel: route.channel, thread: route.reply || route.thread })
@@ -28,10 +28,10 @@ export const baseOf = (route: Route): Route => ({ ...route, thread: "", reply: "
 export const openDocument = (route: Route): string => route.reply || route.thread
 /** What the Back control returns to: the active search results, or the list it came from. */
 export const backTo = (route: Route, results: boolean): string => results ? "Back to results" : `Back to ${viewNames[route.view]}`
-export const href = ({ channel, view, thread, reply }: Route) => {
+export const href = ({ channel, view, thread, reply, home }: Route) => {
   const query = new URLSearchParams()
   if (channel) query.set("channel", channel)
-  if (view !== "overview") query.set("view", view)
+  if (view !== "overview" || (!home && !channel && !thread)) query.set("view", view)
   if (thread) query.set("thread", thread)
   return `/live${query.size ? `?${query}` : ""}${thread && reply ? `#reply-${reply}` : ""}`
 }

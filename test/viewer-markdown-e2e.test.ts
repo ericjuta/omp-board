@@ -206,7 +206,7 @@ async function threadChecks(page: Page, fixture: MarkdownFixture, issues: Set<st
 }
 
 async function taskChecks(page: Page, fixture: MarkdownFixture, issues: Set<string>, phase: string) {
-  await page.goto(new URL('/live', page.url()).href);
+  await page.goto(new URL('/live?view=overview', page.url()).href);
   await page.locator('[data-list-view="overview"] .overview').waitFor({ state: 'visible' });
   const card = page.locator(`#overview-card-${fixture.task}`);
   await card.waitFor({ state: 'visible' });

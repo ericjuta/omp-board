@@ -230,7 +230,7 @@ async function invokeSession({ board, prompt, model: selector, timeoutMs = 85_00
         .then(() => false, () => true);
       if (!denied) throw new SessionInfrastructureError('The skill read did not reject an unlisted URI.');
       const status = await tool('board').execute('preflight-board', { action: 'status' }, signal, () => {});
-      if (!visible(status.content).includes(sessionProfile(sessionId))) {
+      if (!visible(status.content).includes(await sessionProfile(sessionId))) {
         throw new SessionInfrastructureError('Native board status did not confirm the session speaker.');
       }
       return;
@@ -257,7 +257,7 @@ async function invokeSession({ board, prompt, model: selector, timeoutMs = 85_00
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
     return {
       requestedModel: `${model.provider}/${model.id}`, servedModel: turns.at(-1)!.servedModel, usage, turns, toolEvents, infrastructureError,
-      speaker: sessionProfile(sessionId), trace,
+      speaker: await sessionProfile(sessionId), trace,
       finalOutput: final.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n'),
     };
   } finally {

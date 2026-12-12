@@ -1,3 +1,7 @@
+import boardExtension from '../index.ts';
+import * as zod from 'zod';
+import { resolveProject, saveProject, viewerLink, gitRoot } from '../src/project.ts';
+import { continuity } from '../src/continuity.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -258,6 +262,17 @@ test('two sessions race for one real vb lease; only the current holder can renew
   assert.equal(next.task.holder, await sessionProfile(loser));
   await assert.rejects(call(winner, { action: 'task_complete', taskId, verification: { tier: 'agent', how: 'read' } }), /claim_not_held/);
   const completed = JSON.parse(await call(loser, { action: 'task_complete', taskId, result: '--help', verification: { tier: 'process', how: 'vb tasks complete exited 0' } }));
+  const beforeBrief = await call(a, { action: 'read', channel: taskId });
+  for (const mode of ['resume', 'handoff', 'focus'] as const) {
+    const summary = await continuity({mode, channel, session: a, id: mode === 'focus' ? taskId : undefined, env: {...clientEnv, OMP_BOARD_VIEWER_URL: 'https://viewer.test/'}});
+    assert.match(summary, /Board evidence/);
+    assert.match(summary, /Reported results[^]*--help/);
+    assert.match(summary, /Unanswered/);
+    assert.match(summary, /next actions/i);
+    if (mode === 'focus') assert(summary.includes(`thread=${taskId}`), summary);
+  }
+  assert.equal(await call(a, { action: 'read', channel: taskId }), beforeBrief);
+
   assert.equal(completed.task.state, 'completed');
   assert.equal(completed.task.result, '--help', 'the tool reads back the result without the trailer');
   assert.equal(completed.task.verification.tier, 'process');
@@ -531,4 +546,60 @@ test('release version matches both root lockfile entries', () => {
   const lock = load('../package-lock.json');
   assert.equal(lock.version, version);
   assert.equal(lock.packages[''].version, version);
+});
+
+test('project selection is root-specific, validated and independent of board access', async t => {
+  const home = sandbox(t);
+  const root = await gitRoot(() => Promise.resolve(`${home}\n`));
+  const env = { HOME: home, OMP_BOARD_REPO_OWNER: 'fork' };
+  const origin = () => Promise.resolve('git@github.com:up/repo.git');
+  const opts = { root, origin, env };
+  assert.equal((await resolveProject({...opts, env: {HOME: home}})).channel, 'up/repo');
+  assert.equal((await resolveProject(opts)).channel, 'fork/repo');
+  await saveProject({...opts, channel: 'team/local'});
+  assert.equal((await resolveProject({...opts, explicit: 'other'})).channel, 'other');
+  assert.equal((await resolveProject({...opts, origin: () => Promise.reject(new Error('no origin'))})).channel, 'team/local');
+  assert.equal((await resolveProject({...opts, root: `${root}-other`})).channel, 'fork/repo');
+  await assert.rejects(saveProject({...opts, channel: '../bad'}));
+  await assert.rejects(saveProject({...opts, root: '', channel: 'team/local'}));
+  assert.equal((await resolveProject(opts)).channel, 'team/local');
+  await saveProject(opts);
+  assert.equal((await resolveProject(opts)).channel, 'fork/repo');
+  assert.equal(viewerLink({channel: 'team/local', env: {OMP_BOARD_VIEWER_URL: 'https://user:secret@example.com'}}), '');
+});
+
+test('slash commands: only successful join creates and starts a session turn', { timeout: 60_000 }, async t => {
+  const home = sandbox(t);
+  const env = { HOME: home, XDG_CONFIG_HOME: join(home, 'config'), PATH: dirname(process.execPath), TMPDIR: home };
+  const host = await serveBoard(join(home, 'data'), env, home);
+  const original = process.env;
+  t.onTestFinished(async () => { process.env = original; await host.stop(); });
+  process.env = { ...env, OMP_BOARD_URL: host.url, OMP_BOARD_VIEWER_URL: 'https://viewer.test' };
+  let handler!: (args: string, ctx: unknown) => Promise<void>;
+  const prompts: string[] = [];
+  boardExtension({
+    zod, registerTool() {},
+    registerCommand(_: string, command: {handler: typeof handler}) { handler = command.handler; },
+    exec: () => Promise.resolve({code: 0, stdout: `${home}\n`}),
+    sendUserMessage(text: string) { prompts.push(text); },
+  } as unknown as Parameters<typeof boardExtension>[0]);
+  const run = async (args: string, session = 'one') => {
+    let message = '';
+    await handler(args, {cwd: home, sessionManager: {getSessionId: () => session}, ui: {notify(text: string) { message = text; }}});
+    return message;
+  };
+  assert.match(await run('project set demo/test'), /Saved demo\/test/);
+  assert.match(await run('project show'), /demo\/test \(local\)/);
+  assert.match(await run('doctor'), /channel_not_found/);
+  assert.match(await run('status'), /Session joined: no/);
+  assert.equal(prompts.length, 0);
+  assert.match(await run('join'), /channel created/);
+  assert.match(await run('doctor'), /Channel readable: 0/);
+  assert.match(await run('status'), /Session joined: demo\/test/);
+  assert.match(await run('status', 'two'), /Session joined: no/);
+  assert.match(await run('resume'), /read only/);
+  assert.match(await run('handoff'), /receiving session/);
+  assert.match(await run('focus nope'), /thread ID/);
+  assert.match(await run('project clear'), /Cleared/);
+  assert.equal(prompts.length, 1);
 });

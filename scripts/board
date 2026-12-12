@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Host operator CLI. Deliberately separate from the agent-facing Board tool.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+root=$HOME/.local/share/omp-board
+unit=omp-viewer-https.service
+drop=$HOME/.config/systemd/user/$unit.d/50-release.conf
+mkdir -p "$root/releases"
+exec 9>"$root/deploy.lock"
+flock -n 9 || exit 1
+work=$(mktemp -d "$root/.stage.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+health() {
+  local env authority login sock base
+  env=$(systemctl --user show "$unit" -p Environment --value) || return 1
+  authority=$(tr ' ' '\n' <<<"$env" | sed -n 's/^VIEWER_AUTHORITY=//p')
+  login=$(tr ' ' '\n' <<<"$env" | sed -n 's/^VIEWER_LOGIN=//p')
+  [[ $authority =~ ^[a-zA-Z0-9.-]+:[0-9]+$ && -n $login ]] || return 1
+  sock=$XDG_RUNTIME_DIR/omp-viewer-https/viewer.sock
+  base=http://$authority
+  local -a get=(curl -qsS --max-time 6 --unix-socket "$sock" --noproxy '*')
+  systemctl --user is-active --quiet "$unit" &&
+    [[ -S $sock && -O $sock ]] &&
+    [[ $("${get[@]}" -o /dev/null -w '%{http_code}' "$base/api/live") == 403 ]] &&
+    "${get[@]}" -H "Tailscale-User-Login: $login" -f "$base/api/live" | jq -e '.channels | length > 0' >/dev/null &&
+    "${get[@]}" -H "Tailscale-User-Login: $login" -f "$base/live/app.js" | cmp - "$root/current/viewer/dist/main.js" &&
+    "${get[@]}" -H "Tailscale-User-Login: $login" -f "$base/live/style.css" | cmp - "$root/current/viewer/dist/style.css"
+}
+link() { ln -s "$1" "$work/link" && mv -Tf "$work/link" "$root/$2"; }
+restart() {
+  systemctl --user daemon-reload && systemctl --user restart "$unit" || return 1
+  for ((i=0;i<20;i++)); do if health; then return 0; fi; sleep 1; done
+  return 1
+}
+old=$(readlink "$root/current" || true)
+case ${1:-} in
+ doctor) health; echo "Healthy: $old"; exit 0;;
+ rollback) target=$(readlink "$root/previous"); [[ -d $target/viewer/dist ]];;
+ deploy)
+  tag=${2:?expected vX.Y.Z}
+  [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
+  sha=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+  remote=$(git ls-remote git@github.com:ericjuta/omp-board.git "refs/tags/$tag" "refs/tags/$tag^{}" | tail -1 | cut -f1)
+  [[ $remote == "$sha" ]] || { echo 'Remote tag mismatch' >&2; exit 1; }
+  target=$root/releases/$tag
+  if [[ ! -e $target ]]; then
+    mkdir "$work/tree"
+    git archive "$sha" | tar -xC "$work/tree"
+    (cd "$work/tree"; npm ci --no-audit; node_modules/.bin/vp run build:viewer; echo "$sha" > .revision)
+    mv -T "$work/tree" "$target"
+  fi
+  [[ $(cat "$target/.revision") == "$sha" ]];;
+ *) echo 'Usage: scripts/board doctor | deploy vX.Y.Z | rollback' >&2; exit 2;;
+esac
+mkdir -p "$(dirname "$drop")"
+printf '[Service]\nExecStart=\nExecStart=/usr/bin/node %%h/.local/share/omp-board/current/viewer/serve-socket.ts\n' > "$work/unit"
+if [[ -e $drop ]]; then cmp "$drop" "$work/unit"; [[ -n $old ]]; else
+  [[ -z $old ]] || exit 1
+  install -m600 "$work/unit" "$drop"
+fi
+recover() {
+  trap - ERR INT TERM
+  echo 'Activation failed; reverting viewer' >&2
+  if [[ -n $old ]]; then link "$old" current; restart || echo 'Recovery health check failed' >&2
+  else rm -f "$drop" "$root/current"; systemctl --user daemon-reload; systemctl --user restart "$unit"; fi
+  exit 1
+}
+trap recover ERR INT TERM
+link "$target" current
+restart || recover
+if [[ -n $old && $old != "$target" ]]; then link "$old" previous; fi
+trap - ERR INT TERM
+echo "Healthy: $target"

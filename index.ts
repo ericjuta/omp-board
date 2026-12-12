@@ -1,10 +1,11 @@
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
-import { String as Str } from 'effect';
-import { actions, blockKinds, joinBrief, maxPlanTasks, maxWaitSeconds, presenceStatuses, repoChannel, runBoard, saveEndpoint, taskStates, verificationTiers } from './src/board.ts';
-import { overrideName } from './src/endpoint.ts';
-import { openTasks } from './src/format.ts';
+import { Array as Arr, Option, Schema, String as Str } from 'effect';
+import { actions, blockKinds, joinBrief, maxPlanTasks, maxWaitSeconds, presenceStatuses, runBoard, saveEndpoint, taskStates, verificationTiers } from './src/board.ts';
+import { destination, sessionProfile, overrideName } from './src/endpoint.ts';
+import { gitRoot, resolveProject, saveProject, viewerLink } from './src/project.ts';
+import { continuity } from './src/continuity.ts';
 
-const usage = 'Usage: /board [status | connect <board-url> | join [channel]]';
+const usage = 'Usage: /board [status | doctor | project set <channel> | project show | project clear | resume | handoff | focus <ID> | connect <board-url> | join [channel]]';
 const unavailable = (error: unknown) => error instanceof Error ? error.message : 'Board unavailable';
 
 export default function boardExtension(pi: ExtensionAPI): void {
@@ -43,41 +44,70 @@ export default function boardExtension(pi: ExtensionAPI): void {
       return runBoard(input, ctx.sessionManager.getSessionId(), signal).then(text => ({ content: [{ type: 'text' as const, text }], details: { action: input.action } }));
     },
   });
+  const joined = new Map<string, string>();
   pi.registerCommand('board', {
-    description: 'Show the board endpoint and identity, save an endpoint, or join a channel’s shared work',
-    handler: (args, ctx) => {
-      const text = Str.trim(args);
-      const parts = Str.split(/\s+/)(text);
-      if (parts.length === 2 && parts[0] === 'connect') {
-        return saveEndpoint(parts[1]).then(url => {
-          const override = overrideName(process.env);
-          return ctx.ui.notify(`Saved ${url}. ${override === '' ? 'Run /board to verify access.' : override + ' overrides it.'}`, 'info');
+    description: 'Check board access, manage project channels, join, or read a continuity brief',
+    handler(args, ctx) {
+      const [verb, arg, value, extra] = Str.split(/\s+/)(Str.trim(args));
+      const session = ctx.sessionManager.getSessionId();
+      const info = (message: string) => ctx.ui.notify(message, 'info');
+      const git = (args: string[]) => pi.exec('git', args, { cwd: ctx.cwd, timeout: 5000 })
+        .then(result => result.code === 0 ? result.stdout : '');
+      const call = runBoard(session);
+      const check = (channel: string) => call({ action: 'task_list', channel }).then(output => {
+        const page = Schema.decodeOption(Schema.Struct({ tasks: Schema.Array(Schema.Unknown) }).pipe(Schema.fromJsonString))(output);
+        return `${Option.getOrThrow(page).tasks.length} open tasks on first page`;
+      });
+      return Promise.resolve().then(() => {
+        if (extra !== undefined) throw new Error(usage);
+        if (verb === 'connect' && arg !== undefined && value === undefined) {
+          return saveEndpoint(arg).then(url => {
+            const override = overrideName(process.env);
+            info(`Saved ${url}. ${override !== '' ? override + ' overrides it.' : 'Run /board to verify access.'}`);
+          });
+        }
+        const checkout = verb === 'join' && arg !== undefined ? Promise.resolve('') : gitRoot(git);
+        return checkout.then(root => {
+          if (verb === 'project' && (arg === 'clear' && value === undefined || arg === 'set' && value !== undefined)) {
+            return saveProject({root, channel: value}).then(() => info(`${value !== undefined ? `Saved ${value}` : 'Cleared local channel'} for ${root}. No change to participation.`));
+          }
+          const resolve = () => resolveProject({root, origin: () => git(['remote', 'get-url', 'origin']), explicit: verb === 'join' ? arg : undefined});
+          const describe = ({ channel, source }: Awaited<ReturnType<typeof resolve>>) =>
+            `Git root: ${root || 'not found'}\nChannel: ${channel} (${source})\n${viewerLink({channel})}`;
+          if (verb === 'project' && arg === 'show' && value === undefined) return resolve().then(project => info(describe(project)));
+          if (value !== undefined) throw new Error(usage);
+          if (verb === 'join') {
+            return resolve().then(({channel, source}) => call({action: 'status'}).then(status =>
+              check(channel).catch(error => {
+                if (!Str.includes('channel_not_found')(unavailable(error))) throw error;
+                return call({action: 'create', channel}).then(() => 'channel created');
+              }).then(summary => Promise.resolve(pi.sendUserMessage(joinBrief(channel))).then(() => {
+                joined.set(session, `${channel} at ${Str.split(' ')(status)[0]}`);
+                info(`Joined ${channel} (${source}; ${summary}) as ${Str.split('\n')(status)[1]}.`);
+              }))));
+          }
+          if ((verb === 'resume' || verb === 'handoff') && arg === undefined || verb === 'focus' && arg !== undefined) {
+            return resolve().then(({channel}) => continuity({mode: verb, channel, session, id: arg === undefined ? undefined : Str.replace(/^#/, '')(arg)})).then(info);
+          }
+          if (arg !== undefined || !['', 'status', 'doctor'].includes(verb)) throw new Error(usage);
+          const lines = [`Session joined: ${joined.get(session) ?? 'no (invite with /board join)'}`];
+          return resolve().catch(error => {
+            lines.push(`Project: ${unavailable(error)} Check /board project set <channel>.`);
+            return undefined;
+          }).then(project => {
+            if (project !== undefined) lines.push(describe(project));
+            return call({action: 'status'}).then(status => {
+              lines.unshift(status);
+              if (verb === 'doctor' && project !== undefined) return check(project.channel).then(summary => { lines.push(`Channel readable: ${summary}.`); });
+            }).catch(error => Promise.all([destination(process.env).catch(() => undefined), sessionProfile(session)]).then(([target, profile]) => {
+              lines.push(`${target !== undefined ? `${target.url} (${target.source})` : 'Check /board connect'} · ${profile}`, unavailable(error), 'Check endpoint, access and channel. Only /board join can create a missing project channel here.');
+            }));
+          }).then(() => {
+            if (verb === 'doctor') lines.push(`Viewer: ${viewerLink({channel: 'test'}) !== '' ? 'configured' : 'unset or invalid OMP_BOARD_VIEWER_URL'}. No writes attempted.`);
+            info(Arr.join(lines, '\n'));
+          });
         });
-      }
-      if (parts[0] === 'join' && parts.length <= 2) {
-        const sessionId = ctx.sessionManager.getSessionId();
-        return pi.exec('git', ['remote', 'get-url', 'origin'], { cwd: ctx.cwd, timeout: 5000 })
-          .then(remote => parts[1] ?? repoChannel({ remote: remote.stdout, env: process.env }))
-          .then(channel => runBoard({ action: 'status' }, sessionId).then(status =>
-            runBoard({ action: 'task_list', channel }, sessionId).then(
-              output => {
-                const count = openTasks(output)?.length ?? 0;
-                return `${count} open task${count === 1 ? '' : 's'} on the first page`;
-              },
-              (error: unknown) => {
-                if (!(error instanceof Error) || !Str.includes('channel_not_found')(error.message)) throw error;
-                return runBoard({ action: 'create', channel }, sessionId).then(() => 'channel created, no tasks yet');
-              },
-            ).then(open => {
-              ctx.ui.notify(`Joining ${channel} (${open}) as ${Str.split('\n')(status)[1] ?? 'this session'}.`, 'info');
-              return pi.sendUserMessage(joinBrief(channel));
-            })))
-          .catch((error: unknown) => ctx.ui.notify(unavailable(error), 'error'));
-      }
-      if (text !== '' && text !== 'status') return Promise.resolve(ctx.ui.notify(usage, 'warning'));
-      return runBoard({ action: 'status' }, ctx.sessionManager.getSessionId())
-        .then(status => ctx.ui.notify(status, 'info'))
-        .catch((error: unknown) => ctx.ui.notify(unavailable(error), 'error'));
+      }).catch((error: unknown) => ctx.ui.notify(unavailable(error), 'error'));
     },
   });
 }

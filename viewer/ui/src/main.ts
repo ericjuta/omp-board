@@ -2,7 +2,7 @@ import { BrowserHost } from "@effect/ui/html"
 import "./global.css"
 import { Effect, Layer } from "effect"
 import "@ui-sdk/web/tabs"
-import { App } from "./App.ts"
+import { App, LoadProjects } from "./App.ts"
 import { BoardFeed, decodeSnapshot } from "./machine.ts"
 import type { Problem, Target } from "./machine.ts"
 import { installNavigation } from "./navigation.ts"
@@ -30,6 +30,7 @@ const read = ({ channel, thread }: Target) => Effect.gen(function*() {
 
 installNavigation()
 const Main = BrowserHost.mount(App, {}, document.getElementById("app")!).pipe(
+  Layer.provide(LoadProjects.layer),
   Layer.provide(Layer.succeed(BoardFeed, { read: target => Effect.andThen(visible, read(target)) }))
 )
 Layer.launch(Main).pipe(Effect.runFork)
