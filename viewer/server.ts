@@ -16,6 +16,7 @@ import { deviceTagResolver } from './tags.ts';
 import {
   HOST,
   MAX_CHANNELS,
+  MAX_REPOS,
   portNumber,
   REFRESH_MS,
   sourceAddress,
@@ -98,6 +99,11 @@ const snapshotCache = (readSnapshot: SnapshotSource, refreshMs: number) => {
   const reads = new Map<string, ReadSlot>();
   return (channel: string): Effect.Effect<SnapshotReply> =>
     Effect.gen(function*() {
+      // Directory membership can change; don't retain departed projects forever.
+      if (reads.size >= MAX_CHANNELS + MAX_REPOS && !reads.has(channel)) {
+        const oldest = reads.keys().next();
+        if (oldest.done !== true) reads.delete(oldest.value);
+      }
       const slot: ReadSlot = reads.get(channel) ?? { checked: 0 };
       reads.set(channel, slot);
       if (slot.pending !== undefined) return yield* Effect.promise(() => slot.pending as Promise<SnapshotReply>);
@@ -284,7 +290,7 @@ if (launchPath !== undefined && import.meta.url === pathToFileURL(launchPath).hr
   const env = process.env;
   try {
     const port = portNumber(env.VIEWER_PORT ?? 4101);
-    const read = boardReader({ channel: env.VIEWER_CHANNEL, boardPort: env.VIEWER_BOARD_PORT ?? 4100 });
+    const read = boardReader({ channel: env.VIEWER_CHANNEL, repoOwner: env.VIEWER_REPO_OWNER, boardPort: env.VIEWER_BOARD_PORT ?? 4100 });
     const server = viewerServer(read);
     server.on('error', error => {
       const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'

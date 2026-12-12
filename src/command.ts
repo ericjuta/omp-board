@@ -57,7 +57,9 @@ function taskChannel(channel: string | undefined): string {
 }
 
 /** The channel a repository's sessions share: `<owner>/<repo>` of a git remote URL, in task-channel spelling. */
-export function repoChannel(remote: string): string {
+export function repoChannel(input: string | { remote: string; env: NodeJS.ProcessEnv }): string {
+  const remote = typeof input === 'string' ? input : input.remote;
+  const ownerOverride = typeof input === 'string' ? '' : input.env.OMP_BOARD_REPO_OWNER ?? '';
   const match = /^(?:[a-z][a-z0-9+.-]*:\/\/[^/\s]+\/|[^/\s:]+:(?!\/))(?:[^\s]*\/)?([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(Str.trim(remote));
   const part = (value: string) => {
     const lowered = Str.toLowerCase(value);
@@ -66,7 +68,10 @@ export function repoChannel(remote: string): string {
   };
   const [owner, repo] = match === null ? ['', ''] : [part(match[1]), part(match[2])];
   if (owner === '' || repo === '') throw new Error('No owner/repo in this checkout’s origin remote. Name the channel: /board join <channel>.');
-  return taskChannel(`${owner}/${repo}`);
+  if (ownerOverride !== '' && !/^[a-z0-9][a-z0-9_-]*$/.test(ownerOverride)) {
+    throw new Error('Expected a single lowercase OMP_BOARD_REPO_OWNER.');
+  }
+  return taskChannel(`${ownerOverride === '' ? owner : ownerOverride}/${repo}`);
 }
 
 /** The prompt `/board join` hands the session once the board, identity and channel are known to work. */

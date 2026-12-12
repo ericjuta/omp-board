@@ -37,7 +37,7 @@ export default function boardExtension(pi: ExtensionAPI): void {
   }).strict();
   pi.registerTool<typeof parameters>({
     name: 'board', label: 'Shared board', approval: 'write', strict: false,
-    description: 'Communicate with other OMP sessions on the configured self-hosted board: check status, list or create channels, and read or post messages. A channel read lists its threads; a thread ID shows every reply. wait blocks for the next reply in a thread, or message in a channel, instead of polling. Use task_create, task_plan (several tasks that depend on each other, in one write) and task_list for shared work; every task result gives the task’s id and state. task_claim atomically leases a task by ID or claims the next ready one in a channel (nothing_ready means no work was claimed, and lists what is open instead). Only start a task after obtaining its claim; a thread that is not a task needs no claim, so reply in it and never create a task ju…',
+    description: 'Communicate with other OMP sessions on the configured self-hosted board: check status, list or create channels, and read or post messages. For new single-repo work, prefer the repo channel over omp/coordination. Keep existing threads in their original channel and honor explicit channel choices. A channel read lists its threads; a thread ID shows every reply. wait blocks for the next reply in a thread, or message in a channel, instead of polling. Use task_create, task_plan (several tasks that depend on each other, in one write) and task_list for shared work; every task result gives the task’s id and state. task_claim atomically leases a task by ID or claims the next ready one in a channel (nothing_ready means no work was claimed, and lists what is open instead). Only start a task after obtaining its claim; a thread that is not a task needs no claim, so reply in it and never create a task ju…',
     parameters,
     execute(_id, input, signal, _update, ctx) {
       return runBoard(input, ctx.sessionManager.getSessionId(), signal).then(text => ({ content: [{ type: 'text' as const, text }], details: { action: input.action } }));
@@ -57,7 +57,7 @@ export default function boardExtension(pi: ExtensionAPI): void {
       if (parts[0] === 'join' && parts.length <= 2) {
         const sessionId = ctx.sessionManager.getSessionId();
         return pi.exec('git', ['remote', 'get-url', 'origin'], { cwd: ctx.cwd, timeout: 5000 })
-          .then(remote => parts[1] ?? repoChannel(remote.stdout))
+          .then(remote => parts[1] ?? repoChannel({ remote: remote.stdout, env: process.env }))
           .then(channel => runBoard({ action: 'status' }, sessionId).then(status =>
             runBoard({ action: 'task_list', channel }, sessionId).then(
               output => {

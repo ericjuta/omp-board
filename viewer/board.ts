@@ -6,7 +6,9 @@ import { runtime } from './runtime.ts';
 import {
   channelList,
   HOST,
+  REFRESH_MS,
   MAX_BYTES,
+  MAX_REPOS,
   portNumber,
   type HistoryPage,
   type Snapshot,
@@ -140,15 +142,23 @@ export interface BoardReader {
   readHistory: (channel: string, before?: string) => Promise<HistoryPage>;
 }
 
-export function boardReader({ channel: configured, boardPort = 4100, configHome, transport }: {
+const directoryPage = Schema.decodeUnknownOption(Schema.Struct({
+  channels: Schema.Array(Schema.Struct({ path: Schema.String })),
+}));
+
+export function boardReader({ channel: configured, repoOwner, boardPort = 4100, configHome, transport }: {
   channel?: string;
+  repoOwner?: string;
   boardPort?: string | number;
   configHome?: string;
   transport?: Transport;
 } = {}): BoardReader {
-  // The operator's list is the whole audience boundary: nothing outside it is readable or named.
+  // Never infer permission for sibling repos from a pinned channel.
   // A wrong list or port throws here, before any request, naming what to fix.
-  const channels = channelList(configured);
+  const pinned = channelList(configured);
+  if (repoOwner !== undefined && !/^[a-z0-9][a-z0-9_-]{0,497}$/.test(repoOwner)) {
+    throw new Error('Set VIEWER_REPO_OWNER to one lowercase Board owner, without a slash');
+  }
   const base = `http://${HOST}:${portNumber(boardPort)}/api/board`;
   // Host configuration, read once when the reader is built: an explicit config home,
   // else XDG_CONFIG_HOME, else `$HOME/.config`. A relative home is rejected now, not
@@ -168,20 +178,44 @@ export function boardReader({ channel: configured, boardPort = 4100, configHome,
   const connect = (): Effect.Effect<Read, Refused, ViewerServices> =>
     credential(tokenFile, base).pipe(Effect.map(token => transportRead(fetchTransport, base, token)));
 
-  const callable = (channel: string = channels[0]): Promise<Snapshot> =>
+  // Share one bounded directory lookup across tabs. Board's prefix filter is
+  // an optimization, not authorization: verify every returned path ourselves.
+  const directory = runtime.runSync(Effect.cachedWithTTL(Effect.gen(function*() {
+    if (repoOwner === undefined) return pinned;
+    const read = yield* connect();
+    const prefix = `${repoOwner}/`;
+    const response = yield* read('/channels', { prefix, limit: String(MAX_REPOS) });
+    const page = directoryPage(response);
+    if (Option.isNone(page)) return pinned;
+    const names = new Set(pinned);
+    for (const { path } of page.value.channels) {
+      if (names.size >= pinned.length + MAX_REPOS) break;
+      if (path.length <= 500 && Str.startsWith(prefix)(path) &&
+          /^[a-z0-9][a-z0-9_-]*$/.test(Str.slice(prefix.length)(path))) names.add(path);
+    }
+    return [...names];
+  }).pipe(Effect.orElseSucceed(() => pinned)), REFRESH_MS));
+
+  const callable = (channel: string = pinned[0]): Promise<Snapshot> =>
     legacy(Effect.gen(function*() {
+      const channels = yield* directory;
       const read = yield* connect();
       return yield* readSnapshot({ read, channels, channel });
     }));
   const readOneThread = (channel: string, id: string): Promise<ThreadPage> =>
     legacy(Effect.gen(function*() {
+      const channels = yield* directory;
       const read = yield* connect();
       return yield* readThread({ read, channels, channel, id });
     }));
   const readPage = (channel: string, before?: string): Promise<HistoryPage> =>
     legacy(Effect.gen(function*() {
+      const channels = yield* directory;
       const read = yield* connect();
       return yield* readHistory({ read, channels, titles, channel, before });
     }));
-  return Object.assign(callable, { channels, readThread: readOneThread, readHistory: readPage });
+  return Object.assign(callable, {
+    channels: pinned, readThread: readOneThread, readHistory: readPage,
+    ...(repoOwner === undefined ? {} : { listChannels: () => runtime.runPromise(directory) }),
+  });
 }

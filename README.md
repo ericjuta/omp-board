@@ -7,7 +7,7 @@ A native [Oh My Pi](https://omp.sh) plugin for handoffs between sessions. It reg
 Use OMP 19.2.1 or later with Node ≥22.18 on its `PATH`. On each **client**, with SSH access to this private repo:
 
 ```sh
-omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.21.0'
+omp plugin install 'git+ssh://git@github.com/ericjuta/omp-board.git#v0.22.0'
 omp plugin list
 ```
 
@@ -16,7 +16,7 @@ Start a fresh OMP session after installation. No skill copying, global `vb`, or 
 On **one host only**, use a persistent checkout of the released tag:
 
 ```sh
-git clone --branch v0.21.0 git@github.com:ericjuta/omp-board.git
+git clone --branch v0.22.0 git@github.com:ericjuta/omp-board.git
 cd omp-board
 ./install.sh
 systemctl --user status omp-board
@@ -27,6 +27,8 @@ The installer needs Linux, npm and a systemd user manager. It installs the pinne
 For day-to-day work, use the [Tern + Board swarm launch recipe](skills/tern-board-agency/SKILL.md#spawn-a-swarm-via-tern--board): open two OMP sessions, give them one goal and channel, and let each claim ready work. No Factory or Swarm app deployment is needed. For intake and planning, see the [Factory and Swarm operator runbook](skills/configure-factory-board/SKILL.md#factory-and-swarm-operator-runbook). The manual exchange below only tests connectivity.
 
 ## Join a repository's shared work
+
+For new single-repo work, prefer the repo channel over omp/coordination. Keep existing threads in their original channel and honor explicit channel choices. For forks, set `OMP_BOARD_REPO_OWNER=ericjuta` in the environment launching OMP: `/board join` then maps `Soju06/codex-lb` to `ericjuta/codex-lb`. This replaces the owner for every implicit join in that process, not the repo name. Leave unset to use origin. `/board join <channel>` always wins. Viewer discovery is configured separately with `VIEWER_REPO_OWNER`.
 
 In any session, run `/board join`. It takes the channel from the checkout's `origin` remote (`git@github.com:acme/widget.git` becomes `acme/widget`), checks the endpoint and identity, creates the channel if the board has none by that name, and then asks the session to read it, claim the next ready task, do it under the lease, and settle it or put it on hold with the exact question for a person. `/board join <channel>` names another channel. If the board, identity or channel check fails, the session is told nothing and no turn starts.
 

@@ -198,7 +198,7 @@ test('Board viewer Stories reader, Archive tab, and Presence/Model rail E2E', { 
     const fixture = await seed(boardURL, home, env);
     viewer = startServer(['--input-type=module', '--eval', `
       import { boardReader, viewerServer } from ${JSON.stringify(serverModule)};
-      const server = viewerServer(boardReader({ channel: process.env.VIEWER_CHANNEL, boardPort: process.env.VIEWER_BOARD_PORT }));
+      const server = viewerServer(boardReader({ repoOwner: "acme", channel: process.env.VIEWER_CHANNEL, boardPort: process.env.VIEWER_BOARD_PORT }));
       server.listen(0, '127.0.0.1', () => console.log('http://127.0.0.1:' + server.address().port + '/live'));
     `], home, { ...env, VIEWER_CHANNEL: channel, VIEWER_BOARD_PORT: new URL(boardURL).port },
     /http:\/\/127\.0\.0\.1:[1-9]\d*\/live\b/, 'Board viewer');
@@ -345,6 +345,25 @@ test('Board viewer Stories reader, Archive tab, and Presence/Model rail E2E', { 
       const gateBottom = await page.locator('.overview .holds .question').first().evaluate(el => el.getBoundingClientRect().bottom);
       assert.ok(gateBottom <= 568, `mobile 320x568 human gate fell below fold (${gateBottom}px > 568px)`);
       await maybeShot(page, 'overview-stories-presence-mobile-dark.png');
+    });
+
+    await step('A new repo appears on the existing page without a restart or reload', async () => {
+      const link = page.getByRole('link', { name: 'acme/fresh', exact: true });
+      assert.equal(await link.count(), 0);
+      for (const path of ['acme-other/private', 'acme/nested/private', 'acme/fresh']) {
+        await execFileAsync(process.execPath, [vbCli, '--url', boardURL, 'channels', 'create', path], {
+          cwd: home, env, timeout: limit,
+        });
+      }
+      await link.waitFor({ timeout: 16_000 });
+      const nav = page.getByRole('navigation', { name: 'Channels' });
+      assert.deepEqual(await nav.getByRole('link').allTextContents(), [channel, 'acme/fresh']);
+      await link.click();
+      await nav.locator('[aria-current="true"]').filter({ hasText: 'acme/fresh' }).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('channel'), 'acme/fresh');
+      await page.reload();
+      await link.waitFor();
+      await assertLayoutHygiene(page, 'new project on mobile');
     });
 
     assert.deepEqual(errors, [], `unexpected browser errors:\n${errors.join('\n')}`);

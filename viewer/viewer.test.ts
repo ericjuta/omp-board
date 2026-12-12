@@ -340,6 +340,25 @@ test('pinned disposable Board: task and handoffs appear, other channels and secr
   const foreign = await command('post', 'omp/second', 'second channel handoff', '--no-sync');
   const foreignReply = await command('post', foreign, 'second channel reply', '--no-sync');
   const base = await start(t, boardReader({ channel: `${channel}, omp/second`, boardPort: new URL(endpoint).port, configHome }), { refreshMs: 0 });
+  const projects = await start(t, boardReader({ channel, repoOwner: 'acme', boardPort: new URL(endpoint).port, configHome }));
+  await command('channels', 'create', 'acme/new');
+  await command('channels', 'create', 'acme/new/private');
+  const discovered = await noPrivateJson(await fetch(projects + '/api/live?channel=acme%2Fnew'));
+  assert.deepEqual(discovered.channels, [channel, 'acme/new']);
+  assert.equal(discovered.channel, 'acme/new');
+  assert.equal((await fetch(projects + '/api/history?channel=acme%2Fnew')).status, 200);
+  for (const hidden of ['acme/new/private', 'acme/missing', 'omp/other']) {
+    for (const path of ['/live', '/api/live', '/api/history']) {
+      await generic404(await fetch(`${projects}${path}?channel=${encodeURIComponent(hidden)}`));
+    }
+  }
+  const degraded = await start(t, boardReader({
+    channel, repoOwner: 'acme', boardPort: new URL(endpoint).port, configHome,
+    transport: (input, init) => String(input).includes('/channels?')
+      ? Promise.resolve(new Response('offline', { status: 503 })) : fetch(input, init),
+  }));
+  assert.deepEqual((await noPrivateJson(await fetch(degraded + '/api/live'))).channels, [channel]);
+  await generic404(await fetch(degraded + '/api/live?channel=acme%2Fnew'));
   // The operator's list is the switcher: a listed channel is readable by name, an unlisted one is neither read nor named.
   const second: LiveSnapshot = await noPrivateJson(await fetch(base + '/api/live?channel=omp%2Fsecond'));
   assert.deepEqual([second.channel, second.channels, second.messages.map(m => m.text)],
@@ -529,6 +548,9 @@ test('entrypoints run when the checkout is reached through a symlink', async t =
 });
 
 test('configuration requires an exact channel and a valid local port', () => {
+  for (const repoOwner of ['', '*', 'acme/', 'acme,other', '../acme']) {
+    assert.throws(() => boardReader({ channel: 'omp/viewer', repoOwner }), /VIEWER_REPO_OWNER/);
+  }
   for (const channel of [undefined, '', 'omp/*', 'omp/', 'https://board.test', '../omp', 'omp/viewer,', 'omp/viewer,omp/*']) {
     assert.throws(() => boardReader({ channel }), /VIEWER_CHANNEL/);
   }

@@ -152,7 +152,7 @@ const threadBody = (data: Snapshot, discussion: Discussion): unknown => {
 /**
  * Choose and answer one request: the whole route table, in the order the server
  * has always used, with the same status codes, bodies and headers. Every read
- * happens here, so a malformed or unlisted request never reaches Board.
+ * happens here, so a malformed or unlisted request never reads channel content.
  */
 export const route = ({ request, context }: {
   request: RouteRequest;
@@ -161,7 +161,6 @@ export const route = ({ request, context }: {
   const { serve, livePage, pageType, assets, missingPage, authority, authorized, source } = context;
   const failure = (): Reply => json(503, { error: context.failure });
   const missing = (): Reply => ({ status: 404, type: 'text/html', body: missingPage });
-  const channels = source.channels ?? [];
   return Effect.gen(function*() {
     if (serve !== undefined && !authorized) return text(403, 'Forbidden');
     if (!allowed({ request, authority, serve: serve !== undefined })) return text(403, 'Forbidden');
@@ -172,6 +171,9 @@ export const route = ({ request, context }: {
     const at = Option.getOrUndefined(Str.indexOf('?')(url));
     const path = at === undefined ? url : Str.slice(0, at)(url);
     const query = at === undefined ? undefined : Str.slice(at + 1)(url);
+    const channels = source.listChannels !== undefined && isPick(path)
+      ? yield* Effect.promise(source.listChannels)
+      : source.channels ?? [];
     let parsed: Query = {};
     if (query !== undefined) {
       const named = parseQuery(path, query, channels);
@@ -196,7 +198,10 @@ export const route = ({ request, context }: {
     if (discussion !== undefined && Result.isFailure(discussion)) {
       return Schema.is(Missing)(discussion.failure) ? missing() : failure();
     }
-    const snapshot = yield* context.snapshot(channel);
+    const cached = yield* context.snapshot(channel);
+    // A channel's cached content can outlive the directory it was read with.
+    const snapshot = source.listChannels !== undefined && isSnapshot(cached.data)
+      ? { status: cached.status, data: { ...cached.data, channels } } : cached;
     // A 503 carries only the generic sentence; the thread body is built only from a 200.
     if (snapshot.status !== 200 || discussion === undefined || Result.isFailure(discussion) ||
         !isDiscussion(discussion.success) || !isSnapshot(snapshot.data)) {

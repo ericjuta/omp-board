@@ -77,7 +77,7 @@ const launch: Effect.Effect<boolean, Refused, FileSystem.FileSystem | Path.Path>
     return yield* refused('Private socket directory owned by the viewer UID required');
   }
   process.umask(0o077);
-  viewerServer(boardReader({ channel: env.VIEWER_CHANNEL, boardPort: 4100 }), { serve }).listen(path.join(dir, 'viewer.sock'));
+  viewerServer(boardReader({ channel: env.VIEWER_CHANNEL, repoOwner: env.VIEWER_REPO_OWNER, boardPort: 4100 }), { serve }).listen(path.join(dir, 'viewer.sock'));
   return true;
 });
 

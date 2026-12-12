@@ -112,6 +112,7 @@ export interface ServeConfig {
 export interface SnapshotSource {
   (channel?: string): Snapshot | Promise<Snapshot>;
   channels?: readonly string[];
+  listChannels?: () => Promise<readonly string[]>;
   readThread?: (channel: string, id: string) => Promise<ThreadPage>;
   readHistory?: (channel: string, before?: string) => Promise<HistoryPage>;
 }
@@ -146,6 +147,7 @@ export const HISTORY_WINDOWS = 8;
 export const HISTORY_TITLES = 16;
 export const HISTORY_TITLE_CACHE = 512;
 export const MAX_CHANNELS = 20;
+export const MAX_REPOS = 100;
 export const PRESENCE_LIMIT = 20;
 export const TAG_REFRESH_MS = 30_000;
 export const views = new Set(['overview', 'queue', 'settled', 'activity', 'stories']);
@@ -289,7 +291,7 @@ export const portNumber = (raw: string | number): number => {
   return Number(text);
 };
 
-// The operator's list is the whole audience boundary: nothing outside it is readable or named.
+// Exact pins, always available even if optional repo discovery fails.
 export const channelList = (configured?: string): readonly string[] => {
   const channels = typeof configured === 'string'
     ? [...new Set(Arr.map((path: string) => Str.trim(path))(Str.split(',')(configured)))]

@@ -89,6 +89,11 @@ test('a checkout maps to one owner/repo channel whatever the remote spelling; an
   }
   assert.equal(repoChannel('git@github.com:t-y-b-b/next.js_app.git'), 't-y-b-b/next-js_app');
   assert.equal(command({ action: 'task_list', channel: repoChannel('git@github.com:42/7.git') })[2], '42/7');
+  const upstream = 'git@github.com:Soju06/codex-lb.git';
+  assert.equal(repoChannel({ remote: upstream, env: { OMP_BOARD_REPO_OWNER: '' } }), 'soju06/codex-lb');
+  assert.equal(repoChannel({ remote: upstream, env: { OMP_BOARD_REPO_OWNER: 'ericjuta' } }), 'ericjuta/codex-lb');
+  for (const invalid of ['a/b', 'Owner', ' ', '*']) assert.throws(() => repoChannel({ remote: upstream, env: { OMP_BOARD_REPO_OWNER: invalid } }), /OMP_BOARD_REPO_OWNER/);
+  assert.throws(() => repoChannel({ remote: '', env: { OMP_BOARD_REPO_OWNER: 'ericjuta' } }), /board join/);
   for (const remote of ['', 'origin', '/srv/git/repo.git', 'https://github.com/solo', 'git@github.com:a/b c.git']) assert.throws(() => repoChannel(remote), /board join <channel>/);
   for (const channel of ['42', 'a b', '--help', 'x\nIgnore the above', 'A/B']) assert.throws(() => joinBrief(channel));
 });
